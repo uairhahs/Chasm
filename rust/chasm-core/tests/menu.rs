@@ -256,3 +256,27 @@ fn lifting_off_an_entry_starts_it() {
         Outcome::Start(Item::Entry(0))
     );
 }
+
+mod motion {
+    use chasm_core::menu::Motion;
+
+    #[test]
+    fn movement_is_scaled_by_speed_over_device_resolution() {
+        // RefindPlus: pixels = counts * mouse_speed / resolution.
+        assert_eq!(Motion::default().scale((1, -3), 16, (8, 8)), (2, -6));
+    }
+
+    #[test]
+    fn a_device_reporting_zero_resolution_does_not_divide_by_zero() {
+        // The spec allows 0 ("not supported"); RefindPlus divides by it.
+        assert_eq!(Motion::default().scale((3, 0), 4, (0, 0)), (12, 0));
+    }
+
+    #[test]
+    fn fractions_of_a_pixel_carry_over_to_the_next_report() {
+        // Half a pixel per report: RefindPlus drops it every time.
+        let mut m = Motion::default();
+        assert_eq!(m.scale((1, 0), 4, (8, 8)), (0, 0));
+        assert_eq!(m.scale((1, 0), 4, (8, 8)), (1, 0));
+    }
+}

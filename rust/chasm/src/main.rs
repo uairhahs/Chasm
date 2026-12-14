@@ -1,0 +1,272 @@
+//! chasm boot manager: a UEFI application. Firmware access lives here;
+//! everything that can be tested on the host lives in `chasm-core`.
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::time::Duration;
+
+use chasm_core::config::{self, Config};
+use chasm_core::layout::layout;
+use chasm_core::menu::{self, Event, Item, Key, Menu, Motion, Outcome, PointerReport};
+use uefi::boot::ScopedProtocol;
+use uefi::boot::{self, LoadImageSource};
+use uefi::fs::FileSystem;
+use uefi::prelude::*;
+use uefi::println;
+use uefi::proto::console::pointer::Pointer;
+use uefi::proto::console::text::{Key as UefiKey, ScanCode};
+use uefi::proto::device_path::build::{self, DevicePathBuilder};
+use uefi::proto::device_path::{DeviceSubType, DeviceType, LoadedImageDevicePath};
+use uefi::proto::loaded_image::LoadedImage;
+use uefi::{CString16, system};
+
+/// How often input is polled; also the countdown's tick.
+const POLL: Duration = Duration::from_millis(10);
+
+#[entry]
+fn main() -> Status {
+    uefi::helpers::init().unwrap();
+    match run() {
+        Ok(()) => Status::SUCCESS,
+        Err(e) => {
+            println!("chasm: {e}");
+            boot::stall(Duration::from_secs(10));
+            Status::ABORTED
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let dir = own_dir().ok_or("cannot find chasm's own directory")?;
+    let mut fs = FileSystem::new(
+        boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?,
+    );
+    let text = read_text(&mut fs, &join(&dir, "config.conf"))
+        .or_else(|| read_text(&mut fs, &join(&dir, "refind.conf")))
+        .ok_or("no config.conf next to chasm")?;
+    let config = config::parse(&text, &mut |path| read_text(&mut fs, &join(&dir, path)));
+    load_drivers(&mut fs, &join(&dir, "drivers_x64"));
+    let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
+    let default = menu::pick_default(&titles, &config.default_selection, None);
+    let screen = (1024, 768);
+    let geometry = layout(
+        screen,
+        config.entries.len(),
+        config.showtools.len(),
+        config.mouse_size,
+    );
+    let mut menu = Menu::new(
+        geometry.targets(),
+        Item::Entry(default),
+        config.timeout.unwrap_or(0),
+        screen,
+    );
+    let mut mice = if config.enable_mouse {
+        Mice::open(config.mouse_speed.unwrap_or(4))
+    } else {
+        Mice::default()
+    };
+    println!(
+        "chasm: menu ({} entries, {} pointer devices)",
+        config.entries.len(),
+        mice.devices.len()
+    );
+    loop {
+        let mut events = Vec::new();
+        if let Some(key) = read_key() {
+            events.push(Event::Key(key));
+        }
+        mice.poll(&mut events);
+        if events.is_empty() {
+            boot::stall(POLL);
+            events.push(Event::Tick { ms: 10 });
+        }
+        for event in events {
+            let Outcome::Start(item) = menu.handle(event) else {
+                continue;
+            };
+            if let Err(e) = start(&mut fs, &config, item) {
+                println!("chasm: {e}");
+            }
+        }
+    }
+}
+
+/// Relative pointer devices (USB mice, touchpads in mouse mode).
+#[derive(Default)]
+struct Mice {
+    devices: Vec<ScopedProtocol<Pointer>>,
+    motion: Motion,
+    speed: u32,
+}
+
+impl Mice {
+    fn open(speed: u32) -> Self {
+        // Firmware often leaves USB mice without a driver. Bind drivers to
+        // USB devices only, not everything (RefindPlus connects all
+        // controllers, which is slow with a dock full of devices).
+        for usb in boot::find_handles::<uefi::proto::usb::io::UsbIo>().unwrap_or_default() {
+            let _ = boot::connect_controller(usb, &[], None, false);
+        }
+        let devices = boot::find_handles::<Pointer>()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|h| boot::open_protocol_exclusive::<Pointer>(h).ok())
+            .collect();
+        Self {
+            devices,
+            motion: Motion::default(),
+            speed,
+        }
+    }
+
+    /// One report per device that has one, as menu events.
+    fn poll(&mut self, events: &mut Vec<Event>) {
+        for device in &mut self.devices {
+            let Ok(Some(state)) = device.read_state() else {
+                continue;
+            };
+            let mode = device.mode();
+            let (dx, dy) = self.motion.scale(
+                (state.relative_movement_x, state.relative_movement_y),
+                self.speed,
+                (mode.resolution_x, mode.resolution_y),
+            );
+            events.push(Event::Pointer(PointerReport {
+                dx,
+                dy,
+                left: bool::from(state.left_button),
+            }));
+        }
+    }
+}
+
+/// The directory chasm was loaded from, e.g. `\EFI\BOOT`.
+fn own_dir() -> Option<String> {
+    let image = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle()).ok()?;
+    let path = image.file_path()?.to_string();
+    Some(
+        path.rsplit_once('\\')
+            .map_or(String::new(), |(dir, _)| dir.to_string()),
+    )
+}
+
+/// `path` from the config resolved against chasm's directory; paths starting
+/// with `\` are from the root of the volume.
+fn join(dir: &str, path: &str) -> String {
+    if path.starts_with('\\') {
+        path.to_string()
+    } else {
+        format!("{dir}\\{path}")
+    }
+}
+
+/// A text file as UTF-8, or UTF-16LE with a byte-order mark.
+fn read_text(fs: &mut FileSystem, path: &str) -> Option<String> {
+    let bytes = fs.read(CString16::try_from(path).ok()?.as_ref()).ok()?;
+    if let [0xFF, 0xFE, rest @ ..] = bytes.as_slice() {
+        let units = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]));
+        return Some(
+            char::decode_utf16(units)
+                .map(|c| c.unwrap_or('?'))
+                .collect(),
+        );
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn read_key() -> Option<Key> {
+    let key = system::with_stdin(|stdin| stdin.read_key()).ok()??;
+    Some(match key {
+        UefiKey::Special(ScanCode::LEFT) => Key::Left,
+        UefiKey::Special(ScanCode::RIGHT) => Key::Right,
+        UefiKey::Special(ScanCode::UP) => Key::Up,
+        UefiKey::Special(ScanCode::DOWN) => Key::Down,
+        UefiKey::Special(ScanCode::HOME) => Key::Home,
+        UefiKey::Special(ScanCode::END) => Key::End,
+        UefiKey::Printable(c) if c == '\r' || c == ' ' => Key::Enter,
+        _ => Key::Other,
+    })
+}
+
+/// Load and start every `.efi` driver in `dir` (RefindPlus's `drivers_x64`).
+fn load_drivers(fs: &mut FileSystem, dir: &str) {
+    let Ok(path) = CString16::try_from(dir) else {
+        return;
+    };
+    let Ok(entries) = fs.read_dir(path.as_ref()) else {
+        return;
+    };
+    let names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .map(|info| info.file_name().to_string())
+        .filter(|name| name.to_ascii_lowercase().ends_with(".efi"))
+        .collect();
+    for name in names {
+        let file = format!("{dir}\\{name}");
+        match load(fs, &file)
+            .and_then(|image| boot::start_image(image).map_err(|e| format!("start {file}: {e}")))
+        {
+            Ok(()) => println!("chasm: loaded driver {name}"),
+            Err(e) => println!("chasm: {e}"),
+        }
+    }
+}
+
+/// Load an EFI image from chasm's volume, with its device path set so the
+/// image knows where it came from.
+fn load(fs: &mut FileSystem, file: &str) -> Result<uefi::Handle, String> {
+    let buffer = fs
+        .read(CString16::try_from(file).map_err(|_| "bad path")?.as_ref())
+        .map_err(|e| format!("{file}: {e:?}"))?;
+    let mut storage = Vec::new();
+    let path = file_device_path(&mut storage, file).ok_or("cannot build device path")?;
+    boot::load_image(
+        boot::image_handle(),
+        LoadImageSource::FromBuffer {
+            buffer: &buffer,
+            file_path: Some(path),
+        },
+    )
+    .map_err(|e| format!("load {file}: {e}"))
+}
+
+/// Load and start a menu item. Returns if the started image exits.
+fn start(fs: &mut FileSystem, config: &Config, item: Item) -> Result<(), String> {
+    let Item::Entry(i) = item else {
+        return Err("tools are not implemented yet".into());
+    };
+    let entry = &config.entries[i];
+    let loader = entry.loader.as_deref().ok_or("entry has no loader")?;
+    let image = load(fs, loader)?;
+    boot::start_image(image).map_err(|e| format!("start {loader}: {e}"))
+}
+
+/// chasm's own device path with its file node replaced by `file`.
+fn file_device_path<'a>(
+    storage: &'a mut Vec<u8>,
+    file: &str,
+) -> Option<&'a uefi::proto::device_path::DevicePath> {
+    let own = boot::open_protocol_exclusive::<LoadedImageDevicePath>(boot::image_handle()).ok()?;
+    let name = CString16::try_from(file).ok()?;
+    let mut builder = DevicePathBuilder::with_vec(storage);
+    for node in own.node_iter() {
+        if node.device_type() == DeviceType::MEDIA
+            && node.sub_type() == DeviceSubType::MEDIA_FILE_PATH
+        {
+            break;
+        }
+        builder = builder.push(&node).ok()?;
+    }
+    builder = builder
+        .push(&build::media::FilePath { path_name: &name })
+        .ok()?;
+    builder.finalize().ok()
+}

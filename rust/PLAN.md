@@ -52,6 +52,13 @@ the code under test.
   ESP built per scenario, test payload EFI apps that print their name on the
   serial port and power off, QMP for mouse/key injection and screendumps.
 
+## Running the tests
+
+- Host: `cargo test` in `rust/` runs `chasm-core` and the VM tests (they build the EFI binaries themselves).
+- VM tests need `qemu-system-x86_64` with OVMF, mtools and `nix-build` (for the mouse driver); `CHASM_VM_KEEP=1` keeps each test's ESP image and vars under `target/vm/`.
+- Parity tests use the C binaries from arch-uki's `refindplus/out` (`CHASM_STOCK_EFI`, `CHASM_C_EFI` override) and skip with a message when they are missing.
+- One-letter `default_selection` values are shortcut keys in RefindPlus, so tests use multi-letter titles.
+
 ## Analysis and checks
 
 - `cargo clippy` (pedantic), `cargo deny`, Miri on `chasm-core`, fuzzing the
@@ -71,7 +78,11 @@ the code under test.
 - [x] Layout seam: HiDPI icon scaling, centred rows, click targets (4 tests)
 - [x] Rendering seam, first part: PNG decoding (zune-png, no_std, real theme files), fill-scaled banner, icons with alpha, selection images, selected title from the font strip (9 tests, plus the text line in layout)
 - [ ] Rendering, still to do: tool icons test, countdown text, pointer, and scaling images once per screen size instead of every frame (the 3200x2000 banner would otherwise be rescaled on every redraw)
-- [ ] UEFI binary and VM end-to-end seam
+- [x] UEFI binary, first slice: reads config.conf from its own directory, loads `drivers_x64`, keyboard and USB mice, countdown, starts the chosen loader (no graphics yet)
+- [x] VM harness (`rust/vm`): FAT ESP via mtools, QEMU + OVMF with KVM, serial log, QMP input; edk2's `UsbMouseDxe` built from source with Nix (`vm/drivers.nix`) because OVMF has no mouse driver
+- [x] VM tests: default entry after the countdown, a real mouse move stops it, idle mouse reports don't (4 tests)
+- [x] Parity in the VM: stock RefindPlus never autoboots while a mouse sends idle reports; the C chasm and the Rust chasm do (3 tests)
+- [ ] Graphics in the binary (GOP, theme, rendering), `PreviousBoot`, tools row, Windows entry by partition, absolute pointers, Secure Boot VM test
 
 ## RefindPlus behaviour found while porting
 
@@ -87,3 +98,4 @@ Each is either fixed in the Rust version or noted as a deliberate difference.
 | countdown display | rounds tenths, so `3` becomes `2` after 0.5 s | whole seconds, rounded up |
 | `PreviousBoot` | stores the menu title, `Load Manual Stanza: <title>` | stores the bare title; reads the old form too |
 | one-letter `default_selection` items | shortcut keys | not supported (no shortcut keys yet); treated as title text |
+| connecting drivers | connects every driver to every controller at startup | binds drivers to USB devices only (enough for USB mice); measure on the laptop's dock |

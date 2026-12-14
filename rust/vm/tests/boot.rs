@@ -1,0 +1,128 @@
+//! Seam: VM end-to-end. chasm boots from a FAT ESP in QEMU + OVMF; test
+//! payloads print their own path on the serial console and power off.
+
+use std::time::Duration;
+
+use chasm_vm::{Esp, Options, Scratch, Vm, efi, usb_pointer_drivers};
+
+/// An ESP with chasm as the fallback loader, two payloads, and `config`.
+fn esp(config: &str) -> Esp {
+    let payload = efi("chasm-payload");
+    Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", config)
+        .copy("EFI/payload/a.efi", &payload)
+        .copy("EFI/payload/b.efi", &payload)
+}
+
+const TWO_ENTRIES: &str = "\
+timeout 2
+default_selection Bravo
+menuentry Alpha {
+    loader /EFI/payload/a.efi
+}
+menuentry Bravo {
+    loader /EFI/payload/b.efi
+}
+";
+
+const STARTED: &str = "chasm-payload started:";
+
+#[test]
+fn starts_the_default_entry_when_the_countdown_runs_out() {
+    let scratch = Scratch::new("default");
+    let vm = Vm::boot(&scratch, &esp(TWO_ENTRIES), Options::default());
+    let line = vm.wait_for(STARTED, Duration::from_secs(60));
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains(r"\EFI\payload\b.efi")),
+        "expected payload b, serial was:\n{}",
+        vm.serial()
+    );
+}
+
+#[test]
+fn harness_sees_a_payload_booted_directly_by_firmware() {
+    let scratch = Scratch::new("harness");
+    let esp = Esp::new().copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm-payload"));
+    let vm = Vm::boot(&scratch, &esp, Options::default());
+    assert!(
+        vm.wait_for(STARTED, Duration::from_secs(60)).is_some(),
+        "serial was:\n{}",
+        vm.serial()
+    );
+}
+
+const MENU_READY: &str = "chasm: menu";
+
+fn with_mouse() -> Options {
+    Options {
+        usb_mouse: true,
+        ..Options::default()
+    }
+}
+
+/// `esp(config)` plus edk2's USB mouse driver in chasm's `drivers_x64`.
+fn esp_with_mouse_driver(config: &str) -> Esp {
+    esp(config).copy(
+        "EFI/BOOT/drivers_x64/UsbMouseDxe.efi",
+        &usb_pointer_drivers().join("UsbMouseDxe.efi"),
+    )
+}
+
+#[test]
+fn moving_the_mouse_stops_the_countdown() {
+    let scratch = Scratch::new("mouse-move");
+    let mut vm = Vm::boot(
+        &scratch,
+        &esp_with_mouse_driver(&format!("enable_mouse\n{TWO_ENTRIES}")),
+        with_mouse(),
+    );
+    assert!(
+        vm.wait_for(MENU_READY, Duration::from_secs(30)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.input(&[r#"{"type":"rel","data":{"axis":"x","value":40}}"#]);
+    assert_eq!(
+        vm.wait_for(STARTED, Duration::from_secs(6)),
+        None,
+        "countdown kept running:\n{}",
+        vm.serial()
+    );
+    vm.key("ret");
+    let line = vm.wait_for(STARTED, Duration::from_secs(10));
+    assert!(
+        line.is_some_and(|l| l.contains(r"\EFI\payload\b.efi")),
+        "{}",
+        vm.serial()
+    );
+}
+
+#[test]
+fn idle_mouse_reports_do_not_stop_the_countdown() {
+    // Button-up reports with no movement: what idle wireless receivers send.
+    let scratch = Scratch::new("mouse-idle");
+    let mut vm = Vm::boot(
+        &scratch,
+        &esp_with_mouse_driver(&format!("enable_mouse\n{TWO_ENTRIES}")),
+        with_mouse(),
+    );
+    assert!(
+        vm.wait_for(MENU_READY, Duration::from_secs(30)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    for _ in 0..60 {
+        vm.input(&[r#"{"type":"btn","data":{"down":false,"button":"left"}}"#]);
+        if vm.wait_for(STARTED, Duration::from_millis(50)).is_some() {
+            break;
+        }
+    }
+    let line = vm.wait_for(STARTED, Duration::from_secs(10));
+    assert!(
+        line.is_some_and(|l| l.contains(r"\EFI\payload\b.efi")),
+        "{}",
+        vm.serial()
+    );
+}

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["chasm-core"]
+members = ["chasm-core", "chasm", "payload", "vm"]
+# chasm and payload only build for x86_64-unknown-uefi; the vm tests build them.
+default-members = ["chasm-core", "vm"]
 
 [workspace.package]
 edition = "2024"

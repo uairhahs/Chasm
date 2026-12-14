@@ -27,7 +27,10 @@ fn scene() -> Scene<'static> {
 fn draw(theme: &Theme, scene: &Scene, size: (u32, u32)) -> Image {
     let mut fb = Image::solid(size.0, size.1, [0, 0, 0, 255]);
     let l = layout(
-        (i32::try_from(size.0).unwrap(), i32::try_from(size.1).unwrap()),
+        (
+            i32::try_from(size.0).unwrap(),
+            i32::try_from(size.1).unwrap(),
+        ),
         scene.titles.len(),
         scene.tool_icons.len(),
         None,

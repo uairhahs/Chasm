@@ -267,3 +267,28 @@ fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
     let needle = needle.to_lowercase();
     !needle.is_empty() && haystack.to_lowercase().contains(&needle)
 }
+
+/// Turns relative pointer counts into screen pixels.
+#[derive(Debug, Default, Clone)]
+pub struct Motion {
+    /// Scaled movement not yet turned into whole pixels, per axis.
+    carry: (i64, i64),
+}
+
+impl Motion {
+    /// Pixels to move for `counts` from a device with `resolution` counts per
+    /// millimetre, at `speed` (RefindPlus `mouse_speed`). A resolution of 0
+    /// means the device does not report one and is treated as 1.
+    pub fn scale(&mut self, counts: (i32, i32), speed: u32, resolution: (u64, u64)) -> (i32, i32) {
+        let axis = |count: i32, res: u64, carry: &mut i64| {
+            let res = i64::try_from(res.max(1)).unwrap_or(i64::MAX);
+            let total = i64::from(count) * i64::from(speed) + *carry;
+            let pixels = total / res;
+            *carry = total - pixels * res;
+            i32::try_from(pixels).unwrap_or(if pixels < 0 { i32::MIN } else { i32::MAX })
+        };
+        let x = axis(counts.0, resolution.0, &mut self.carry.0);
+        let y = axis(counts.1, resolution.1, &mut self.carry.1);
+        (x, y)
+    }
+}
