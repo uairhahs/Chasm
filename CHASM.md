@@ -39,3 +39,8 @@ Version suffix `-chasm1`; upstream's placeholder SBAT user entry is filled in as
 
 Actions → "Build Artefacts" (upstream's workflow, macOS runner), `commit_id` = the `chasm` commit
 to build, signing off. Binaries are signed locally with my own Secure Boot keys.
+
+### Build workflow on a fork (`.github/workflows/build_artefacts.yml`)
+
+The commit-to-branch lookup took `origin/HEAD -> origin/chasm` as a branch name when the fork's
+default branch contains the commit; the alias line is now skipped.

@@ -107,7 +107,7 @@ jobs:
             git fetch origin --prune || exit 1
 
             # Get Candidate Branches
-            BranchList=$(git branch -r --contains "${ENV_COMMIT_ID}" | grep 'origin/' | sed 's|origin/||')
+            BranchList=$(git branch -r --contains "${ENV_COMMIT_ID}" | grep 'origin/' | grep -v -- '->' | sed 's|origin/||')
             if [[ -z "${BranchList}" ]]; then
               echo "> [!CAUTION]" >> "${GITHUB_STEP_SUMMARY}"
               echo "> Failed To Build RefindPlus." >> "${GITHUB_STEP_SUMMARY}"
