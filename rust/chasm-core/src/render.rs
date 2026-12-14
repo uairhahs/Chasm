@@ -121,6 +121,16 @@ impl Image {
         out
     }
 
+    /// Draw `src` stretched to `w` x `h`; no copy when it already has that size
+    /// (callers scale assets once per screen size, not every frame).
+    pub fn draw_fit(&mut self, src: &Self, x: i32, y: i32, w: u32, h: u32) {
+        if (src.width, src.height) == (w, h) {
+            self.draw(src, x, y);
+        } else {
+            self.draw(&src.scaled(w, h), x, y);
+        }
+    }
+
     /// Draw `src` with its top-left corner at (`x`, `y`), blending by its alpha.
     pub fn draw(&mut self, src: &Self, x: i32, y: i32) {
         for sy in 0..src.height {
@@ -168,6 +178,8 @@ pub struct Theme {
     /// Font strip: 96 equal cells for ASCII 32..=126 plus one for anything else.
     /// Only its alpha is used, as ink coverage.
     pub font: Option<Image>,
+    /// Mouse pointer, drawn at pointer size with its top-left at the cursor.
+    pub pointer: Option<Image>,
 }
 
 const FONT_CELLS: u32 = 96;
@@ -209,6 +221,8 @@ pub struct Scene<'a> {
     pub tool_icons: &'a [Option<Image>],
     pub selected: Item,
     pub countdown: Option<u32>,
+    /// Cursor position, when the mouse is in use.
+    pub pointer: Option<(i32, i32)>,
 }
 
 /// Paint the whole menu into `fb`.
@@ -217,7 +231,8 @@ pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
     fb.pixels.fill([r, g, b, 255]);
     if let Some(banner) = &theme.banner {
         if theme.banner_fill {
-            fb.draw(&banner.scaled(fb.width, fb.height), 0, 0);
+            let (w, h) = (fb.width, fb.height);
+            fb.draw_fit(banner, 0, 0, w, h);
         } else {
             let x = (to_i32(fb.width) - to_i32(banner.width)) / 2;
             let y = (to_i32(fb.height) - to_i32(banner.height)) / 2;
@@ -254,11 +269,11 @@ pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
                     u32::try_from(tile.w).unwrap_or(0),
                     u32::try_from(tile.h).unwrap_or(0),
                 );
-                fb.draw(&sel.scaled(w, h), tile.x, tile.y);
+                fb.draw_fit(sel, tile.x, tile.y, w, h);
             }
             if let Some(Some(icon)) = icons.get(i) {
                 let inset = (tile.w - to_i32(size)) / 2;
-                fb.draw(&icon.scaled(size, size), tile.x + inset, tile.y + inset);
+                fb.draw_fit(icon, tile.x + inset, tile.y + inset, size, size);
             }
         }
     }
@@ -267,6 +282,22 @@ pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
     {
         let ink = ink_for(theme.screen_rgb);
         draw_text(fb, font, title, to_i32(fb.width) / 2, layout.text_y, ink);
+    }
+    if let (Some(font), Some(secs)) = (&theme.font, scene.countdown) {
+        // RefindPlus: one text line (font height + 2 px margin each side) down.
+        let line = to_i32(font.height) + 4;
+        let text = alloc::format!("Automatic Boot in {secs} Seconds");
+        draw_text(
+            fb,
+            font,
+            &text,
+            to_i32(fb.width) / 2,
+            layout.text_y + line,
+            ink_for(theme.screen_rgb),
+        );
+    }
+    if let (Some(pointer), Some((x, y))) = (&theme.pointer, scene.pointer) {
+        fb.draw_fit(pointer, x, y, layout.pointer, layout.pointer);
     }
 }
 

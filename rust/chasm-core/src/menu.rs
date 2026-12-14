@@ -80,6 +80,8 @@ pub struct Menu {
     targets: Vec<(Rect, Item)>,
     screen: (i32, i32),
     cursor: (i32, i32),
+    /// A pointer has moved or clicked at least once.
+    pointer_used: bool,
 }
 
 impl Menu {
@@ -99,6 +101,7 @@ impl Menu {
             targets,
             screen,
             cursor: (screen.0 / 2, screen.1 / 2),
+            pointer_used: false,
         }
     }
 
@@ -112,6 +115,12 @@ impl Menu {
     #[must_use]
     pub fn countdown(&self) -> Option<u32> {
         self.remaining_ms.map(|ms| ms.div_ceil(1000))
+    }
+
+    /// Whether to draw the pointer: only once a pointer has really been used.
+    #[must_use]
+    pub fn pointer_visible(&self) -> bool {
+        self.pointer_used
     }
 
     /// Pointer position in screen pixels.
@@ -135,6 +144,7 @@ impl Menu {
         }
         self.left_held = down;
         self.remaining_ms = None;
+        self.pointer_used = true;
         self.cursor = to;
         let under = self.item_at(to);
         if released && let Some(item) = under {

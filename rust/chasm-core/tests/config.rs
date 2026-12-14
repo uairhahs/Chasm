@@ -151,3 +151,9 @@ fn screen_rgb_out_of_range_is_ignored() {
         None
     );
 }
+
+#[test]
+fn tools_use_the_refindplus_icon_names() {
+    assert_eq!(Tool::Reboot.icon_name(), "func_reset");
+    assert_eq!(Tool::Gdisk.icon_name(), "tool_part");
+}

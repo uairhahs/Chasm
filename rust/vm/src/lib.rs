@@ -2,7 +2,10 @@
 //!
 //! Each test builds a FAT ESP image (mtools), boots it headless with KVM,
 //! reads the serial console, and can inject input through QMP.
-#![allow(clippy::missing_panics_doc, reason = "test harness: panicking is how it fails")]
+#![allow(
+    clippy::missing_panics_doc,
+    reason = "test harness: panicking is how it fails"
+)]
 
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -26,6 +29,16 @@ fn workspace() -> PathBuf {
 /// If the build fails.
 #[must_use]
 pub fn efi(package: &str) -> PathBuf {
+    // Build each package once per test process, one build at a time, so no
+    // test copies a binary while another test's build is replacing it.
+    static BUILT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut built = BUILT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let path = workspace().join(format!("target/x86_64-unknown-uefi/release/{package}.efi"));
+    if built.iter().any(|p| p == package) {
+        return path;
+    }
     let status = Command::new(env!("CARGO"))
         .args([
             "build",
@@ -39,7 +52,8 @@ pub fn efi(package: &str) -> PathBuf {
         .status()
         .expect("run cargo");
     assert!(status.success(), "building {package} failed");
-    workspace().join(format!("target/x86_64-unknown-uefi/release/{package}.efi"))
+    built.push(package.to_owned());
+    path
 }
 
 /// edk2's USB pointer drivers (`UsbMouseDxe.efi`, `UsbMouseAbsolutePointerDxe.efi`),
@@ -211,6 +225,8 @@ pub struct Options {
     pub usb_tablet: bool,
     /// Boot with Secure Boot firmware.
     pub secure_boot: bool,
+    /// Screen resolution offered to the firmware (EDID); QEMU's default otherwise.
+    pub resolution: Option<(u32, u32)>,
 }
 
 /// A running VM.
@@ -281,6 +297,10 @@ impl Vm {
         .stderr(Stdio::inherit());
         if options.usb_mouse {
             cmd.args(["-device", "usb-mouse,bus=xhci.0"]);
+        }
+        if let Some((w, h)) = options.resolution {
+            cmd.args(["-vga", "none", "-device"])
+                .arg(format!("VGA,edid=on,xres={w},yres={h},vgamem_mb=64"));
         }
         if options.usb_tablet {
             cmd.args(["-device", "usb-tablet,bus=xhci.0"]);
@@ -419,4 +439,108 @@ fn connect_qmp(path: &Path) -> Option<UnixStream> {
         std::thread::sleep(Duration::from_millis(50));
     }
     None
+}
+
+/// A PNG of one solid RGBA colour (stored, uncompressed deflate blocks).
+#[must_use]
+pub fn png_solid(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    let row: Vec<u8> = std::iter::once(0) // filter: none
+        .chain((0..width).flat_map(|_| rgba))
+        .collect();
+    let raw = row.repeat(height as usize);
+    let mut zlib = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(i + 1 == blocks.len()));
+        let len = u16::try_from(block.len()).unwrap();
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, *b"IHDR", &ihdr);
+    chunk(&mut out, *b"IDAT", &zlib);
+    chunk(&mut out, *b"IEND", &[]);
+    out
+}
+
+/// A screenshot: width, height and RGB pixels.
+pub struct Screen {
+    pub width: u32,
+    pub height: u32,
+    rgb: Vec<u8>,
+}
+
+impl Screen {
+    /// The RGB colour at (`x`, `y`).
+    #[must_use]
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 3] {
+        let i = ((y * self.width + x) * 3) as usize;
+        [self.rgb[i], self.rgb[i + 1], self.rgb[i + 2]]
+    }
+}
+
+impl Vm {
+    /// Take a screenshot (QMP `screendump`, PPM).
+    #[must_use]
+    pub fn screenshot(&mut self, scratch: &Scratch) -> Option<Screen> {
+        let file = scratch.path().join("screen.ppm");
+        let _ = std::fs::remove_file(&file);
+        self.qmp(&format!(
+            r#"{{"execute":"screendump","arguments":{{"filename":"{}"}}}}"#,
+            file.display()
+        ));
+        let bytes = std::fs::read(&file).ok()?;
+        // "P6\n<w> <h>\n255\n" then RGB.
+        let mut fields = Vec::new();
+        let mut pos = 0;
+        while fields.len() < 4 {
+            while bytes.get(pos)?.is_ascii_whitespace() {
+                pos += 1;
+            }
+            let start = pos;
+            while !bytes.get(pos)?.is_ascii_whitespace() {
+                pos += 1;
+            }
+            fields.push(String::from_utf8_lossy(&bytes[start..pos]).into_owned());
+        }
+        let (width, height) = (fields[1].parse().ok()?, fields[2].parse().ok()?);
+        Some(Screen {
+            width,
+            height,
+            rgb: bytes[pos + 1..].to_vec(),
+        })
+    }
 }

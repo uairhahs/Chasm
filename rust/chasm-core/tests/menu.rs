@@ -280,3 +280,13 @@ mod motion {
         assert_eq!(m.scale((1, 0), 4, (8, 8)), (1, 0));
     }
 }
+
+#[test]
+fn the_pointer_shows_only_once_a_pointer_has_been_used() {
+    let mut m = menu(3);
+    assert!(!m.pointer_visible());
+    m.handle(Event::Pointer(IDLE));
+    assert!(!m.pointer_visible(), "idle reports do not reveal it");
+    m.handle(report(3, 0, false));
+    assert!(m.pointer_visible());
+}

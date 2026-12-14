@@ -21,6 +21,7 @@ fn scene() -> Scene<'static> {
         tool_icons: &[],
         selected: Item::Entry(0),
         countdown: None,
+        pointer: None,
     }
 }
 
@@ -155,4 +156,59 @@ fn the_selected_title_is_centred_on_the_text_line_in_light_ink_on_a_dark_screen(
     let fb = draw(&t, &s, (1920, 1080));
     assert_eq!(fb.pixel(959, 628), [255, 255, 255, 255]);
     assert_eq!(fb.pixel(960, 628), [21, 18, 23, 255]);
+}
+
+#[test]
+fn the_countdown_is_one_text_line_below_the_title() {
+    // "Automatic Boot in 3 Seconds" is 27 cells of 2 px: starts at 960 - 27 = 933.
+    // The tiny font is 1 px high, so the line below the title is 628 + 1 + 4 = 633.
+    let t = Theme {
+        font: Some(tiny_font()),
+        ..theme()
+    };
+    let icons = [None, None];
+    let s = Scene {
+        countdown: Some(3),
+        ..two_entries(&icons)
+    };
+    let fb = draw(&t, &s, (1920, 1080));
+    assert_eq!(
+        fb.pixel(933, 633),
+        [255, 255, 255, 255],
+        "the 'A' of Automatic"
+    );
+    assert_eq!(fb.pixel(934, 633), [21, 18, 23, 255]);
+}
+
+#[test]
+fn the_pointer_is_drawn_at_the_cursor_at_pointer_size() {
+    // Pointer size is 16 at 1920x1080 (no mouse_size), top-left at the cursor.
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    let t = Theme {
+        pointer: Some(Image::solid(4, 4, BLUE)),
+        ..theme()
+    };
+    let s = Scene {
+        pointer: Some((100, 50)),
+        ..scene()
+    };
+    let fb = draw(&t, &s, (1920, 1080));
+    assert_eq!(fb.pixel(100, 50), BLUE);
+    assert_eq!(fb.pixel(115, 65), BLUE);
+    assert_eq!(fb.pixel(116, 66), [21, 18, 23, 255]);
+}
+
+#[test]
+fn tool_icons_are_centred_in_the_tool_tiles() {
+    // One entry and one tool at 1920x1080: the tool tile is 64 px at x 928, y 628;
+    // the 48 px icon starts 8 px in.
+    let tools = [Some(Image::solid(48, 48, GREEN))];
+    let s = Scene {
+        titles: &["A"],
+        tool_icons: &tools,
+        ..scene()
+    };
+    let fb = draw(&theme(), &s, (1920, 1080));
+    assert_eq!(fb.pixel(936, 636), GREEN);
+    assert_eq!(fb.pixel(935, 636), [21, 18, 23, 255]);
 }

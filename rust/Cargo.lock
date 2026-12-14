@@ -40,6 +40,9 @@ dependencies = [
 [[package]]
 name = "chasm-vm"
 version = "0.1.0"
+dependencies = [
+ "chasm-core",
+]
 
 [[package]]
 name = "log"

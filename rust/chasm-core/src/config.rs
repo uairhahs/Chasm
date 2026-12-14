@@ -68,6 +68,21 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// The icon RefindPlus uses for this tool, without directory or extension.
+    #[must_use]
+    pub fn icon_name(self) -> &'static str {
+        match self {
+            Self::Shell => "tool_shell",
+            Self::Gdisk => "tool_part",
+            Self::Memtest => "tool_memtest",
+            Self::Reboot => "func_reset",
+            Self::Shutdown => "func_shutdown",
+            Self::Firmware => "func_firmware",
+            Self::About => "func_about",
+            Self::Exit => "func_exit",
+        }
+    }
+
     fn from_name(name: &str) -> Option<Self> {
         Some(match name.to_ascii_lowercase().as_str() {
             "shell" => Self::Shell,

@@ -5,6 +5,9 @@
 
 extern crate alloc;
 
+mod screen;
+mod theme;
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -13,6 +16,7 @@ use core::time::Duration;
 use chasm_core::config::{self, Config};
 use chasm_core::layout::layout;
 use chasm_core::menu::{self, Event, Item, Key, Menu, Motion, Outcome, PointerReport};
+use chasm_core::render::{self, Image, Scene};
 use uefi::boot::ScopedProtocol;
 use uefi::boot::{self, LoadImageSource};
 use uefi::fs::FileSystem;
@@ -43,9 +47,8 @@ fn main() -> Status {
 
 fn run() -> Result<(), String> {
     let dir = own_dir().ok_or("cannot find chasm's own directory")?;
-    let mut fs = FileSystem::new(
-        boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?,
-    );
+    let image_fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?;
+    let mut fs = FileSystem::new(image_fs);
     let text = read_text(&mut fs, &join(&dir, "config.conf"))
         .or_else(|| read_text(&mut fs, &join(&dir, "refind.conf")))
         .ok_or("no config.conf next to chasm")?;
@@ -53,13 +56,23 @@ fn run() -> Result<(), String> {
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
     let default = menu::pick_default(&titles, &config.default_selection, None);
-    let screen = (1024, 768);
+
+    let mut display = screen::Screen::open();
+    let size = display.as_ref().map_or((1024, 768), screen::Screen::size);
+    let screen = (
+        i32::try_from(size.0).unwrap_or(1024),
+        i32::try_from(size.1).unwrap_or(768),
+    );
     let geometry = layout(
         screen,
         config.entries.len(),
         config.showtools.len(),
         config.mouse_size,
     );
+    let assets = theme::load(&config, &geometry, size, &mut |path| {
+        read_bytes(&mut fs, &join(&dir, path))
+    });
+    let mut frame = Image::solid(size.0, size.1, [0, 0, 0, 255]);
     let mut menu = Menu::new(
         geometry.targets(),
         Item::Entry(default),
@@ -72,11 +85,27 @@ fn run() -> Result<(), String> {
         Mice::default()
     };
     println!(
-        "chasm: menu ({} entries, {} pointer devices)",
+        "chasm: menu ({} entries, {} pointer devices, screen {}x{})",
         config.entries.len(),
-        mice.devices.len()
+        mice.devices.len(),
+        size.0,
+        size.1
     );
+    let mut redraw = true;
     loop {
+        if redraw && let Some(display) = display.as_mut() {
+            let scene = Scene {
+                titles: &titles,
+                icons: &assets.icons,
+                tool_icons: &assets.tool_icons,
+                selected: menu.selected(),
+                countdown: menu.countdown(),
+                pointer: menu.pointer_visible().then(|| menu.pointer()),
+            };
+            render::render(&mut frame, &geometry, &assets.theme, &scene);
+            display.show(&frame);
+            redraw = false;
+        }
         let mut events = Vec::new();
         if let Some(key) = read_key() {
             events.push(Event::Key(key));
@@ -87,11 +116,15 @@ fn run() -> Result<(), String> {
             events.push(Event::Tick { ms: 10 });
         }
         for event in events {
-            let Outcome::Start(item) = menu.handle(event) else {
-                continue;
-            };
-            if let Err(e) = start(&mut fs, &config, item) {
-                println!("chasm: {e}");
+            match menu.handle(event) {
+                Outcome::Start(item) => {
+                    if let Err(e) = start(&mut fs, &config, item) {
+                        println!("chasm: {e}");
+                    }
+                    redraw = true;
+                }
+                Outcome::Redraw => redraw = true,
+                Outcome::Wait => {}
             }
         }
     }
@@ -166,12 +199,18 @@ fn join(dir: &str, path: &str) -> String {
     }
 }
 
+fn read_bytes(fs: &mut FileSystem, path: &str) -> Option<Vec<u8>> {
+    fs.read(CString16::try_from(path).ok()?.as_ref()).ok()
+}
+
 /// A text file as UTF-8, or UTF-16LE with a byte-order mark.
 fn read_text(fs: &mut FileSystem, path: &str) -> Option<String> {
     let bytes = fs.read(CString16::try_from(path).ok()?.as_ref()).ok()?;
     if let [0xFF, 0xFE, rest @ ..] = bytes.as_slice() {
         let units = rest
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]));
         return Some(
             char::decode_utf16(units)
@@ -183,7 +222,7 @@ fn read_text(fs: &mut FileSystem, path: &str) -> Option<String> {
 }
 
 fn read_key() -> Option<Key> {
-    let key = system::with_stdin(|stdin| stdin.read_key()).ok()??;
+    let key = system::with_stdin(uefi::proto::console::text::Input::read_key).ok()??;
     Some(match key {
         UefiKey::Special(ScanCode::LEFT) => Key::Left,
         UefiKey::Special(ScanCode::RIGHT) => Key::Right,

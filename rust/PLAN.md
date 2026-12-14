@@ -77,12 +77,14 @@ the code under test.
 - [x] Menu + countdown seam: countdown, idle pointer reports, mouse and touch, keys, default entry (18 tests)
 - [x] Layout seam: HiDPI icon scaling, centred rows, click targets (4 tests)
 - [x] Rendering seam, first part: PNG decoding (zune-png, no_std, real theme files), fill-scaled banner, icons with alpha, selection images, selected title from the font strip (9 tests, plus the text line in layout)
-- [ ] Rendering, still to do: tool icons test, countdown text, pointer, and scaling images once per screen size instead of every frame (the 3200x2000 banner would otherwise be rescaled on every redraw)
+- [x] Rendering: tool icons, countdown line, pointer (hidden until a pointer is really used); theme images are scaled once per screen size and drawn without copies
 - [x] UEFI binary, first slice: reads config.conf from its own directory, loads `drivers_x64`, keyboard and USB mice, countdown, starts the chosen loader (no graphics yet)
 - [x] VM harness (`rust/vm`): FAT ESP via mtools, QEMU + OVMF with KVM, serial log, QMP input; edk2's `UsbMouseDxe` built from source with Nix (`vm/drivers.nix`) because OVMF has no mouse driver
 - [x] VM tests: default entry after the countdown, a real mouse move stops it, idle mouse reports don't (4 tests)
 - [x] Parity in the VM: stock RefindPlus never autoboots while a mouse sends idle reports; the C chasm and the Rust chasm do (3 tests)
-- [ ] Graphics in the binary (GOP, theme, rendering), `PreviousBoot`, tools row, Windows entry by partition, absolute pointers, Secure Boot VM test
+- [x] Graphics in the binary: GOP, theme loading (banner, selection, font, icons, tool icons, `mouse.png`), redraw only when the menu changes; VM test checks screenshot pixels (1 test); `vm/tests/preview.rs` (ignored) renders the laptop's real config and theme for a visual check
+- [ ] `PreviousBoot`, tools row actions, Windows entry by partition, absolute pointers, Secure Boot VM test, screen resolution (OVMF stays at 1280x800; RefindPlus has `resolution`), partial redraws for pointer movement at 3200x2000
+- Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
 ## RefindPlus behaviour found while porting
 
