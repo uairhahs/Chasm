@@ -1,0 +1,258 @@
+//! Seam: menu + countdown. Events (ticks, keys, pointer reports) in,
+//! outcomes (wait, redraw, start an item) out. Time is injected as ticks.
+//! Behaviour follows RefindPlus `Main/menu.c` except where noted.
+
+use chasm_core::menu::{Event, Item, Key, Menu, Outcome, PointerReport, Rect};
+
+/// Two entries side by side, one tool below, on a 1000x600 screen.
+fn targets() -> Vec<(Rect, Item)> {
+    vec![
+        (
+            Rect {
+                x: 100,
+                y: 100,
+                w: 200,
+                h: 200,
+            },
+            Item::Entry(0),
+        ),
+        (
+            Rect {
+                x: 400,
+                y: 100,
+                w: 200,
+                h: 200,
+            },
+            Item::Entry(1),
+        ),
+        (
+            Rect {
+                x: 100,
+                y: 400,
+                w: 80,
+                h: 80,
+            },
+            Item::Tool(0),
+        ),
+    ]
+}
+
+fn menu(timeout_secs: u32) -> Menu {
+    Menu::new(targets(), Item::Entry(0), timeout_secs, (1000, 600))
+}
+
+/// Feed `ms` of 100 ms ticks; return the first Start outcome, if any.
+fn run_for(menu: &mut Menu, ms: u32) -> Option<Item> {
+    (0..ms / 100).find_map(|_| match menu.handle(Event::Tick { ms: 100 }) {
+        Outcome::Start(item) => Some(item),
+        _ => None,
+    })
+}
+
+const IDLE: PointerReport = PointerReport {
+    dx: 0,
+    dy: 0,
+    left: false,
+};
+
+#[test]
+fn default_entry_starts_when_the_countdown_runs_out() {
+    let mut m = menu(3);
+    assert_eq!(run_for(&mut m, 2900), None);
+    assert_eq!(run_for(&mut m, 100), Some(Item::Entry(0)));
+}
+
+#[test]
+fn moving_the_mouse_cancels_the_countdown() {
+    let mut m = menu(3);
+    run_for(&mut m, 1000);
+    m.handle(Event::Pointer(PointerReport {
+        dx: 5,
+        dy: 0,
+        left: false,
+    }));
+    assert_eq!(run_for(&mut m, 10_000), None);
+}
+
+#[test]
+fn idle_pointer_reports_do_not_stop_the_countdown() {
+    // The bug chasm exists for: USB receivers report constantly with no
+    // movement and no button change, and RefindPlus took each as input.
+    let mut m = menu(3);
+    let mut started = None;
+    for _ in 0..30 {
+        m.handle(Event::Pointer(IDLE));
+        if let Outcome::Start(item) = m.handle(Event::Tick { ms: 100 }) {
+            started = Some(item);
+        }
+    }
+    assert_eq!(started, Some(Item::Entry(0)));
+}
+
+fn report(dx: i32, dy: i32, left: bool) -> Event {
+    Event::Pointer(PointerReport { dx, dy, left })
+}
+
+#[test]
+fn clicking_an_entry_starts_it_on_release() {
+    // The cursor starts mid-screen (500, 300); move up onto Entry(1).
+    let mut m = menu(0);
+    m.handle(report(0, -100, false));
+    assert_eq!(m.selected(), Item::Entry(1));
+    assert_eq!(m.handle(report(0, 0, true)), Outcome::Wait);
+    assert_eq!(
+        m.handle(report(0, 0, false)),
+        Outcome::Start(Item::Entry(1))
+    );
+}
+
+#[test]
+fn releasing_over_empty_space_starts_nothing() {
+    let mut m = menu(0);
+    m.handle(report(0, 0, true));
+    assert_eq!(m.handle(report(0, 0, false)), Outcome::Wait);
+}
+
+#[test]
+fn the_cursor_stays_on_screen() {
+    let mut m = menu(0);
+    m.handle(report(-5000, -5000, false));
+    assert_eq!(m.pointer(), (0, 0));
+    m.handle(report(9000, 9000, false));
+    assert_eq!(m.pointer(), (999, 599));
+}
+
+#[test]
+fn arrow_keys_move_within_and_between_rows() {
+    let mut m = menu(0);
+    m.handle(Event::Key(Key::Right));
+    assert_eq!(m.selected(), Item::Entry(1));
+    m.handle(Event::Key(Key::Right));
+    assert_eq!(m.selected(), Item::Entry(1), "stays on the last entry");
+    m.handle(Event::Key(Key::Down));
+    assert_eq!(m.selected(), Item::Tool(0));
+    m.handle(Event::Key(Key::Up));
+    assert_eq!(m.selected(), Item::Entry(0));
+}
+
+#[test]
+fn enter_starts_the_selection_and_a_key_stops_the_countdown() {
+    let mut m = menu(3);
+    m.handle(Event::Key(Key::Right));
+    assert_eq!(run_for(&mut m, 10_000), None);
+    assert_eq!(
+        m.handle(Event::Key(Key::Enter)),
+        Outcome::Start(Item::Entry(1))
+    );
+}
+
+#[test]
+fn countdown_shows_whole_seconds_and_redraws_when_the_number_changes() {
+    let mut m = menu(3);
+    assert_eq!(m.countdown(), Some(3));
+    assert_eq!(m.handle(Event::Tick { ms: 900 }), Outcome::Wait);
+    assert_eq!(m.countdown(), Some(3));
+    assert_eq!(m.handle(Event::Tick { ms: 100 }), Outcome::Redraw);
+    assert_eq!(m.countdown(), Some(2));
+    m.handle(Event::Key(Key::Other));
+    assert_eq!(m.countdown(), None);
+}
+
+mod default_entry {
+    use chasm_core::menu::pick_default;
+
+    const TITLES: [&str; 3] = ["Windows 11", "CachyOS", "CachyOS (previous)"];
+
+    fn pick(selection: &[&str], previous: Option<&str>) -> usize {
+        let selection: Vec<String> = selection.iter().map(|s| (*s).to_owned()).collect();
+        pick_default(&TITLES, &selection, previous)
+    }
+
+    #[test]
+    fn plus_picks_the_last_booted_entry() {
+        assert_eq!(pick(&["+", "CachyOS"], Some("CachyOS (previous)")), 2);
+    }
+
+    #[test]
+    fn falls_back_when_the_last_booted_entry_is_gone() {
+        // RefindPlus stops at the first element and would land on entry 0.
+        assert_eq!(pick(&["+", "CachyOS"], Some("Fedora")), 1);
+    }
+
+    #[test]
+    fn an_exact_title_beats_a_longer_title_containing_it() {
+        assert_eq!(pick(&["+", "CachyOS"], None), 1);
+    }
+
+    #[test]
+    fn a_partial_title_matches_case_insensitively() {
+        assert_eq!(pick(&["windows"], None), 0);
+    }
+
+    #[test]
+    fn reads_the_previous_boot_name_refindplus_stored() {
+        assert_eq!(
+            pick(&["+"], Some("Load Manual Stanza: CachyOS (previous)")),
+            2
+        );
+    }
+
+    #[test]
+    fn first_entry_when_nothing_matches() {
+        assert_eq!(pick(&["Fedora"], None), 0);
+    }
+}
+
+#[test]
+fn an_absolute_pointer_puts_the_cursor_where_it_points() {
+    let mut m = menu(3);
+    m.handle(Event::Touch {
+        x: 800,
+        y: 500,
+        down: false,
+    }); // at rest: baseline
+    m.handle(Event::Touch {
+        x: 450,
+        y: 150,
+        down: false,
+    });
+    assert_eq!((m.pointer(), m.selected()), ((450, 150), Item::Entry(1)));
+    assert_eq!(m.countdown(), None, "a real move stops the countdown");
+}
+
+#[test]
+fn repeated_identical_absolute_reports_are_idle() {
+    let mut m = menu(3);
+    // A device at rest away from the cursor: its first report is a baseline,
+    // not a move (as in chasm's C patch).
+    for _ in 0..30 {
+        m.handle(Event::Touch {
+            x: 800,
+            y: 500,
+            down: false,
+        });
+        if let Outcome::Start(item) = m.handle(Event::Tick { ms: 100 }) {
+            assert_eq!(item, Item::Entry(0));
+            return;
+        }
+    }
+    panic!("countdown never finished");
+}
+
+#[test]
+fn lifting_off_an_entry_starts_it() {
+    let mut m = menu(0);
+    m.handle(Event::Touch {
+        x: 150,
+        y: 150,
+        down: true,
+    });
+    assert_eq!(
+        m.handle(Event::Touch {
+            x: 150,
+            y: 150,
+            down: false
+        }),
+        Outcome::Start(Item::Entry(0))
+    );
+}

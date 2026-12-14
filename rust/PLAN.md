@@ -67,7 +67,7 @@ the code under test.
 - [x] Seams agreed
 - [x] Workspace skeleton (`chasm-core`, clippy pedantic, `unsafe` forbidden, builds for `x86_64-unknown-uefi`)
 - [x] Config parsing seam: tokenizer, includes, stanzas, every setting laptop uses (14 tests)
-- [ ] Menu + countdown seam
+- [x] Menu + countdown seam: countdown, idle pointer reports, mouse and touch, keys, default entry (18 tests)
 - [ ] Layout + rendering seam
 - [ ] UEFI binary and VM end-to-end seam
 
@@ -79,5 +79,9 @@ Each is either fixed in the Rust version or noted as a deliberate difference.
 | --- | --- | --- |
 | `menuentry` → `ostype` with no value | reads `TokenList[1]` past the end of the list | ignored |
 | `default_selection +,CachyOS` (unquoted) | three tokens, so `HandleString` ignores it after freeing the old value: no default at all | read the same as the quoted form |
-| `default_selection "+,X"` | only the first usable element is kept: with a stored `PreviousBoot`, `X` is never tried, even if the stored entry no longer exists | each element is tried in order until one matches (menu seam) |
+| `default_selection "+,X"` | only the first usable element is kept: with a stored `PreviousBoot`, `X` is never tried, even if the stored entry no longer exists | each element is tried in order until one matches (`pick_default`) |
 | `volume UUID <guid>` (the laptop's Windows entry) | `FindVolume` gets the word `UUID`, matches nothing, and the loader is looked up on the config's own volume | to decide: accept `UUID <guid>` or keep the fallback; check where the laptop's Windows loader lives |
+| idle pointer reports (the reason chasm exists) | any successful `GetState` cancels the countdown; a pointer wake-up stalls it | only movement or a button change is input; the first absolute report is a baseline |
+| countdown display | rounds tenths, so `3` becomes `2` after 0.5 s | whole seconds, rounded up |
+| `PreviousBoot` | stores the menu title, `Load Manual Stanza: <title>` | stores the bare title; reads the old form too |
+| one-letter `default_selection` items | shortcut keys | not supported (no shortcut keys yet); treated as title text |

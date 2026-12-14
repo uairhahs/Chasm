@@ -1,0 +1,269 @@
+//! The main menu as an event-driven state machine: countdown, selection,
+//! keyboard and pointer. Rendering and firmware access live elsewhere.
+
+use alloc::vec::Vec;
+
+/// A screen rectangle in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// Something the menu can select and start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    /// A boot entry, by index.
+    Entry(usize),
+    /// A tool from the tools row, by index.
+    Tool(usize),
+}
+
+/// One report from a relative pointer (mouse, touchpad in mouse mode).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PointerReport {
+    pub dx: i32,
+    pub dy: i32,
+    pub left: bool,
+}
+
+/// Keys the menu reacts to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    Enter,
+    /// Any other key: stops the countdown, nothing else.
+    Other,
+}
+
+/// Input to the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// Time passed.
+    Tick { ms: u32 },
+    /// A key was pressed.
+    Key(Key),
+    /// A relative pointer device reported its state.
+    Pointer(PointerReport),
+    /// An absolute pointer (touchscreen, tablet) reported a screen position.
+    Touch { x: i32, y: i32, down: bool },
+}
+
+/// What the caller should do after an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing changed on screen.
+    Wait,
+    /// Repaint the menu.
+    Redraw,
+    /// Start this item.
+    Start(Item),
+}
+
+/// Menu state.
+#[derive(Debug, Clone)]
+pub struct Menu {
+    selected: Item,
+    /// Milliseconds left before the selected item starts; `None` once cancelled.
+    remaining_ms: Option<u32>,
+    /// Left button state from the last pointer report.
+    left_held: bool,
+    /// Last absolute report; `None` until the first one, which is only a baseline.
+    last_touch: Option<(i32, i32, bool)>,
+    targets: Vec<(Rect, Item)>,
+    screen: (i32, i32),
+    cursor: (i32, i32),
+}
+
+impl Menu {
+    /// `targets` are the clickable areas; `timeout_secs` below 1 means no countdown.
+    #[must_use]
+    pub fn new(
+        targets: Vec<(Rect, Item)>,
+        default: Item,
+        timeout_secs: u32,
+        screen: (i32, i32),
+    ) -> Self {
+        Self {
+            selected: default,
+            remaining_ms: (timeout_secs > 0).then(|| timeout_secs * 1000),
+            left_held: false,
+            last_touch: None,
+            targets,
+            screen,
+            cursor: (screen.0 / 2, screen.1 / 2),
+        }
+    }
+
+    /// The highlighted item.
+    #[must_use]
+    pub fn selected(&self) -> Item {
+        self.selected
+    }
+
+    /// Seconds left to show, rounded up; `None` when there is no countdown.
+    #[must_use]
+    pub fn countdown(&self) -> Option<u32> {
+        self.remaining_ms.map(|ms| ms.div_ceil(1000))
+    }
+
+    /// Pointer position in screen pixels.
+    #[must_use]
+    pub fn pointer(&self) -> (i32, i32) {
+        self.cursor
+    }
+
+    /// Move the pointer to `to` (clamped to the screen) with the button
+    /// `down`. Firmware mouse drivers and wireless receivers report even when
+    /// nothing happened: only movement or a button change counts as input.
+    fn pointer_to(&mut self, to: (i32, i32), down: bool) -> Outcome {
+        let to = (
+            to.0.clamp(0, self.screen.0 - 1),
+            to.1.clamp(0, self.screen.1 - 1),
+        );
+        let released = self.left_held && !down;
+        let moved = to != self.cursor;
+        if !moved && down == self.left_held {
+            return Outcome::Wait;
+        }
+        self.left_held = down;
+        self.remaining_ms = None;
+        self.cursor = to;
+        let under = self.item_at(to);
+        if released && let Some(item) = under {
+            return Outcome::Start(item);
+        }
+        if let Some(item) = under {
+            self.selected = item;
+        }
+        if moved {
+            Outcome::Redraw
+        } else {
+            Outcome::Wait
+        }
+    }
+
+    /// Number of items in the row `item` belongs to.
+    fn row_len(&self, entries: bool) -> usize {
+        self.targets
+            .iter()
+            .filter(|(_, i)| matches!(i, Item::Entry(_)) == entries)
+            .count()
+    }
+
+    fn key(&mut self, key: Key) -> Outcome {
+        self.remaining_ms = None;
+        let (entries, index) = match self.selected {
+            Item::Entry(i) => (true, i),
+            Item::Tool(i) => (false, i),
+        };
+        let row = |entries: bool, i: usize| {
+            if entries {
+                Item::Entry(i)
+            } else {
+                Item::Tool(i)
+            }
+        };
+        let last = self.row_len(entries).saturating_sub(1);
+        self.selected = match key {
+            Key::Enter => return Outcome::Start(self.selected),
+            Key::Left => row(entries, index.saturating_sub(1)),
+            Key::Right => row(entries, (index + 1).min(last)),
+            Key::Home => row(entries, 0),
+            Key::End => row(entries, last),
+            Key::Up | Key::Down => {
+                let other = !entries;
+                match self.row_len(other) {
+                    0 => self.selected,
+                    n => row(other, index.min(n - 1)),
+                }
+            }
+            Key::Other => self.selected,
+        };
+        Outcome::Redraw
+    }
+
+    fn item_at(&self, (x, y): (i32, i32)) -> Option<Item> {
+        self.targets
+            .iter()
+            .find(|(r, _)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            .map(|&(_, item)| item)
+    }
+
+    /// Handle one event.
+    pub fn handle(&mut self, event: Event) -> Outcome {
+        match event {
+            Event::Tick { ms } => match self.remaining_ms {
+                Some(left) if left <= ms => Outcome::Start(self.selected),
+                Some(left) => {
+                    let shown = self.countdown();
+                    self.remaining_ms = Some(left - ms);
+                    if self.countdown() == shown {
+                        Outcome::Wait
+                    } else {
+                        Outcome::Redraw
+                    }
+                }
+                None => Outcome::Wait,
+            },
+            Event::Key(key) => self.key(key),
+            Event::Pointer(report) => {
+                let to = (
+                    self.cursor.0.saturating_add(report.dx),
+                    self.cursor.1.saturating_add(report.dy),
+                );
+                self.pointer_to(to, report.left)
+            }
+            Event::Touch { x, y, down } => {
+                let first = self.last_touch.is_none();
+                let same = self.last_touch == Some((x, y, down));
+                self.last_touch = Some((x, y, down));
+                if same || (first && !down) {
+                    return Outcome::Wait;
+                }
+                self.pointer_to((x, y), down)
+            }
+        }
+    }
+}
+
+/// Index of the entry to select first. `selection` is `default_selection`
+/// in priority order, `+` standing for `previous` (the last-booted title).
+/// Each element is tried in turn: an exact title first, then a title
+/// containing it, both ignoring case. Nothing matching gives entry 0.
+#[must_use]
+pub fn pick_default(
+    titles: &[&str],
+    selection: &[alloc::string::String],
+    previous: Option<&str>,
+) -> usize {
+    selection
+        .iter()
+        .filter_map(|want| match want.as_str() {
+            "+" => previous.map(strip_refindplus_prefix),
+            other => Some(other),
+        })
+        .find_map(|want| {
+            let exact = titles.iter().position(|t| t.eq_ignore_ascii_case(want));
+            exact.or_else(|| titles.iter().position(|t| contains_ignore_case(t, want)))
+        })
+        .unwrap_or(0)
+}
+
+/// RefindPlus stores the menu title, e.g. `Load Manual Stanza: CachyOS`.
+fn strip_refindplus_prefix(name: &str) -> &str {
+    let name = name.strip_prefix("Load ").unwrap_or(name);
+    name.strip_prefix("Manual Stanza: ").unwrap_or(name)
+}
+
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    let needle = needle.to_lowercase();
+    !needle.is_empty() && haystack.to_lowercase().contains(&needle)
+}
