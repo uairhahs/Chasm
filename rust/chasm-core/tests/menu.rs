@@ -336,3 +336,16 @@ mod previous_boot {
         assert_eq!(previous_boot::decode(&[0x41]), None);
     }
 }
+
+#[test]
+fn the_countdown_starts_the_default_only_once() {
+    // If the default fails to start, chasm returns to the menu; the countdown
+    // must not fire again every tick.
+    let mut m = menu(1);
+    assert!(matches!(
+        m.handle(Event::Tick { ms: 1000 }),
+        Outcome::Start(_)
+    ));
+    assert_eq!(m.handle(Event::Tick { ms: 10 }), Outcome::Wait);
+    assert_eq!(m.countdown(), None);
+}

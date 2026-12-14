@@ -162,3 +162,30 @@ fn rust_chasm_remembers_what_refindplus_stored() {
     let line = remembered_across("parity-remember-c2r", &c, &efi("chasm"));
     assert!(line.is_some_and(|l| l.contains(r"\EFI\payload\a.efi")));
 }
+
+/// the laptop's Windows stanza says `volume UUID <guid>`. RefindPlus reads only the
+/// word "UUID", matches no volume and looks on its own ESP instead; with the
+/// loader only on the named partition, it cannot start it.
+#[test]
+fn refindplus_ignores_the_guid_after_uuid() {
+    let Some(c) = binary("CHASM_C_EFI", C_CHASM) else {
+        return;
+    };
+    let guid = "D0E8FF3D-C4C0-474F-B610-BECAD73FFE44";
+    let scratch = Scratch::new("parity-volume-uuid");
+    Esp::new()
+        .copy("EFI/Microsoft/Boot/bootmgfw.efi", &efi("chasm-payload"))
+        .data_disk(&scratch, guid, "Basic data partition", "WINDATA");
+    let config = format!(
+        "timeout 1\nscanfor manual\ndefault_selection Windows\nmenuentry Windows {{\n    volume UUID {guid}\n    loader /EFI/Microsoft/Boot/bootmgfw.efi\n}}\n"
+    );
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &c)
+        .file("EFI/BOOT/config.conf", config);
+    let vm = Vm::boot(&scratch, &esp, Options::default());
+    assert!(
+        vm.wait_for(STARTED, Duration::from_secs(15)).is_none(),
+        "{}",
+        vm.serial()
+    );
+}

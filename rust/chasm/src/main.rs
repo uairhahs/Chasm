@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod disks;
 mod screen;
 mod theme;
 
@@ -20,6 +21,7 @@ use chasm_core::menu::{
 };
 use chasm_core::render::{self, Image, Scene};
 use chasm_core::tools::{self, Action};
+use chasm_core::volumes;
 use uefi::boot::ScopedProtocol;
 use uefi::boot::{self, LoadImageSource};
 use uefi::fs::FileSystem;
@@ -28,8 +30,9 @@ use uefi::println;
 use uefi::proto::console::pointer::Pointer;
 use uefi::proto::console::text::{Key as UefiKey, ScanCode};
 use uefi::proto::device_path::build::{self, DevicePathBuilder};
-use uefi::proto::device_path::{DeviceSubType, DeviceType, LoadedImageDevicePath};
+use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType, LoadedImageDevicePath};
 use uefi::proto::loaded_image::LoadedImage;
+use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::runtime::{self, ResetType, VariableAttributes, VariableVendor};
 use uefi::{CString16, cstr16, system};
 
@@ -323,10 +326,30 @@ fn start(
     item: Item,
 ) -> Result<(), String> {
     let path = match item {
-        Item::Entry(i) => config.entries[i]
-            .loader
-            .as_deref()
-            .ok_or("entry has no loader")?,
+        Item::Entry(i) => {
+            let entry = &config.entries[i];
+            let loader = entry.loader.as_deref().ok_or("entry has no loader")?;
+            if !entry.volume.is_empty() {
+                let disks = disks::list();
+                let infos: Vec<_> = disks.iter().map(|d| d.volume.clone()).collect();
+                // RefindPlus uses its own volume when the named one does not
+                // match; chasm also does when the loader is not there.
+                match volumes::pick_volume(&entry.volume, &infos) {
+                    Some(d) => match load_from(disks[d].handle, loader) {
+                        Ok(image) => {
+                            return boot::start_image(image)
+                                .map_err(|e| format!("start {loader}: {e}"));
+                        }
+                        Err(e) => println!("chasm: {e}; trying chasm's own volume"),
+                    },
+                    None => println!(
+                        "chasm: no volume matches {:?}; using chasm's own",
+                        entry.volume
+                    ),
+                }
+            }
+            loader
+        }
         Item::Tool(t) => {
             let (tool, path) = &tools[t];
             match tools::action(*tool) {
@@ -394,6 +417,35 @@ fn read_u64(name: &uefi::CStr16) -> Option<u64> {
 }
 
 /// chasm's own device path with its file node replaced by `file`.
+/// Load `file` from the filesystem on `handle`.
+fn load_from(handle: uefi::Handle, file: &str) -> Result<uefi::Handle, String> {
+    let sfs =
+        boot::open_protocol_exclusive::<SimpleFileSystem>(handle).map_err(|e| e.to_string())?;
+    let buffer = FileSystem::new(sfs)
+        .read(CString16::try_from(file).map_err(|_| "bad path")?.as_ref())
+        .map_err(|e| format!("{file}: {e:?}"))?;
+    let name = CString16::try_from(file).map_err(|_| "bad path")?;
+    let mut storage = Vec::new();
+    let volume = boot::open_protocol_exclusive::<DevicePath>(handle).map_err(|e| e.to_string())?;
+    let mut builder = DevicePathBuilder::with_vec(&mut storage);
+    for node in volume.node_iter() {
+        builder = builder.push(&node).map_err(|_| "device path too long")?;
+    }
+    let path = builder
+        .push(&build::media::FilePath { path_name: &name })
+        .map_err(|_| "device path too long")?
+        .finalize()
+        .map_err(|_| "device path too long")?;
+    boot::load_image(
+        boot::image_handle(),
+        LoadImageSource::FromBuffer {
+            buffer: &buffer,
+            file_path: Some(path),
+        },
+    )
+    .map_err(|e| format!("load {file}: {e}"))
+}
+
 fn file_device_path<'a>(
     storage: &'a mut Vec<u8>,
     file: &str,

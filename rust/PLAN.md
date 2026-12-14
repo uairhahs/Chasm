@@ -85,7 +85,8 @@ the code under test.
 - [x] Graphics in the binary: GOP, theme loading (banner, selection, font, icons, tool icons, `mouse.png`), redraw only when the menu changes; VM test checks screenshot pixels (1 test); `vm/tests/preview.rs` (ignored) renders the laptop's real config and theme for a visual check
 - [x] `PreviousBoot` as a file in `vars\` (RefindPlus's format, written only when it changes); parity tests show RefindPlus and Rust chasm each pick up what the other stored
 - [x] Tools row: shell, gdisk and memtest searched in RefindPlus's folders and names; reboot, shutdown, firmware (offered only when `OsIndicationsSupported` allows it), exit. Unlike RefindPlus, tools whose binary is missing are hidden instead of shown as empty submenus; `about` is not supported and is hidden
-- [ ] Windows entry by partition, absolute pointers, Secure Boot VM test, screen resolution (OVMF stays at 1280x800; RefindPlus has `resolution`), partial redraws for pointer movement at 3200x2000
+- [x] `volume` lines: every word is tried against partition GUIDs (GUIDs only) and filesystem labels / partition names; falls back to chasm's own volume when nothing matches or the loader is not on the matched one. A parity test shows RefindPlus cannot boot from the laptop's `volume UUID <guid>` line
+- [ ] absolute pointers, Secure Boot VM test, screen resolution (OVMF stays at 1280x800; RefindPlus has `resolution`), partial redraws for pointer movement at 3200x2000
 - Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
 ## RefindPlus behaviour found while porting
@@ -101,5 +102,6 @@ Each is either fixed in the Rust version or noted as a deliberate difference.
 | idle pointer reports (the reason chasm exists) | any successful `GetState` cancels the countdown; a pointer wake-up stalls it | only movement or a button change is input; the first absolute report is a baseline |
 | countdown display | rounds tenths, so `3` becomes `2` after 0.5 s | whole seconds, rounded up |
 | `PreviousBoot` | stores the menu title, `Load Manual Stanza: <title>` | stores the bare title; reads the old form too |
+| countdown re-fires every tick after a failed autoboot (found in the Rust port, fixed there) | — |
 | one-letter `default_selection` items | shortcut keys | not supported (no shortcut keys yet); treated as title text |
 | connecting drivers | connects every driver to every controller at startup | binds drivers to USB devices only (enough for USB mice); measure on the laptop's dock |

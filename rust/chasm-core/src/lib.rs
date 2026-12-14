@@ -8,3 +8,4 @@ pub mod layout;
 pub mod menu;
 pub mod render;
 pub mod tools;
+pub mod volumes;

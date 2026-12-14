@@ -211,7 +211,10 @@ impl Menu {
     pub fn handle(&mut self, event: Event) -> Outcome {
         match event {
             Event::Tick { ms } => match self.remaining_ms {
-                Some(left) if left <= ms => Outcome::Start(self.selected),
+                Some(left) if left <= ms => {
+                    self.remaining_ms = None;
+                    Outcome::Start(self.selected)
+                }
                 Some(left) => {
                     let shown = self.countdown();
                     self.remaining_ms = Some(left - ms);

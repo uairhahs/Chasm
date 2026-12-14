@@ -158,12 +158,54 @@ impl Esp {
     /// Write a 64 MiB FAT image holding the files.
     fn image(&self, scratch: &Scratch) -> PathBuf {
         let img = scratch.path().join("esp.img");
-        let staged = scratch.path().join("staged");
-        run(Command::new("truncate").args(["-s", "64M"]).arg(&img));
-        run(Command::new("mformat")
-            .arg("-i")
-            .arg(&img)
-            .args(["-F", "::"]));
+        self.fat(&img, &scratch.path().join("staged"), None);
+        img
+    }
+
+    /// Write a second disk, `data.img` in `scratch` (attached by `Vm::boot`):
+    /// GPT with one partition holding these files as FAT, so the firmware
+    /// reports a partition GUID, name and filesystem label for it.
+    ///
+    /// # Panics
+    /// If the disk tools fail.
+    pub fn data_disk(&self, scratch: &Scratch, part_guid: &str, part_name: &str, label: &str) {
+        use std::io::{Seek, SeekFrom, Write};
+        const MIB: u64 = 1 << 20;
+        let fat = scratch.path().join("data.fat");
+        self.fat(&fat, &scratch.path().join("staged-data"), Some(label));
+        let disk = scratch.path().join("data.img");
+        run(Command::new("truncate").args(["-s", "66M"]).arg(&disk));
+        let script = format!(
+            "label: gpt\nstart=2048, size={}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, uuid={part_guid}, name=\"{part_name}\"\n",
+            64 * MIB / 512
+        );
+        let mut sfdisk = Command::new("sfdisk")
+            .args(["--quiet", "--no-reread", "--no-tell-kernel"])
+            .arg(&disk)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("sfdisk");
+        sfdisk
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(sfdisk.wait().unwrap().success(), "sfdisk failed");
+        let mut out = std::fs::OpenOptions::new().write(true).open(&disk).unwrap();
+        out.seek(SeekFrom::Start(MIB)).unwrap();
+        out.write_all(&std::fs::read(&fat).unwrap()).unwrap();
+    }
+
+    fn fat(&self, img: &Path, staged: &Path, label: Option<&str>) {
+        let _ = std::fs::remove_file(img);
+        run(Command::new("truncate").args(["-s", "64M"]).arg(img));
+        let mut mformat = Command::new("mformat");
+        mformat.arg("-i").arg(img).arg("-F");
+        if let Some(label) = label {
+            mformat.args(["-v", label]);
+        }
+        run(mformat.arg("::"));
         let mut dirs = std::collections::BTreeSet::new();
         for (path, contents) in &self.files {
             let mut parent = Path::new(path).parent();
@@ -178,17 +220,16 @@ impl Esp {
         for dir in &dirs {
             run(Command::new("mmd")
                 .arg("-i")
-                .arg(&img)
+                .arg(img)
                 .arg(format!("::/{}", dir.display())));
         }
         for (path, _) in &self.files {
             run(Command::new("mcopy")
                 .arg("-i")
-                .arg(&img)
+                .arg(img)
                 .arg(staged.join(path))
                 .arg(format!("::/{path}")));
         }
-        img
     }
 }
 
@@ -293,8 +334,17 @@ impl Vm {
         ))
         .arg("-drive")
         .arg(format!("if=none,id=esp,format=raw,file={}", img.display()))
-        .args(["-device", "virtio-blk-pci,drive=esp,bootindex=0"])
-        .args([
+        .args(["-device", "virtio-blk-pci,drive=esp,bootindex=0"]);
+        let data = scratch.path().join("data.img");
+        if data.exists() {
+            cmd.arg("-drive")
+                .arg(format!(
+                    "if=none,id=data,format=raw,file={}",
+                    data.display()
+                ))
+                .args(["-device", "virtio-blk-pci,drive=data"]);
+        }
+        cmd.args([
             "-device",
             "qemu-xhci,id=xhci",
             "-device",
