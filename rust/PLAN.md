@@ -1,0 +1,68 @@
+# chasm in Rust: plan
+
+A Rust rewrite of chasm (this repo's patched RefindPlus), developed test-first
+with the `tdd` skill (`.claude/skills/tdd`, pinned in `skills-lock.json`) and
+checked in a QEMU + OVMF VM before it goes near real hardware. The C sources in
+this branch stay as the reference implementation.
+
+## Scope of the first milestone
+
+Only what the owner's own setup uses (see the laptop `config.conf` this replaces):
+
+- Parse `config.conf` and `include`d files: `timeout`, `default_selection`
+  (with `+` = last booted), `use_nvram`, `icons_dir`, `banner`, `banner_scale
+  fillscreen`, `selection_big`/`selection_small`, `font`, `screen_rgb`,
+  `hideui`, `decline_help_text`, `enable_mouse`, `mouse_size`, `mouse_speed`,
+  `showtools`, `scanfor manual,external`, `dont_scan_firmware`,
+  `menuentry { icon, loader, volume UUID, ostype }`. Later directives win.
+- Graphical menu: background fill-scaled, icons, selection images, PNG font
+  strip, tools row (shell, gdisk, memtest, reboot, shutdown, firmware).
+- Keyboard and mouse. The countdown only stops on real input: idle pointer
+  reports must not cancel it (the bug chasm exists to fix).
+- Last-booted entry stored in `EFI/refind/vars/PreviousBoot` (`use_nvram false`).
+- Boot by `LoadImage`/`StartImage`, including a loader on another partition
+  found by partition UUID (Windows). Secure Boot is left to firmware: the
+  binary is signed with sbctl like the C build.
+
+Out of scope: Mac/Apple support, legacy BIOS, auto-scanning, filesystem
+drivers, the config editor, everything else RefindPlus does.
+
+## Test seams (agreed 2026-12-14)
+
+Tests are written only at these seams, one red-green slice at a time.
+
+| Seam | Where | Catches | Misses |
+| --- | --- | --- | --- |
+| Config parsing | `chasm-core`, host `cargo test` | tokens, quoting, include order, overrides | whether settings are acted on |
+| Menu + countdown | `chasm-core`, host | idle-pointer bug class, key cancel, `+` default; time is injected | real firmware event timing |
+| Layout + rendering | `chasm-core`, host | geometry, hit boxes, fill-scale, font strip; renders to an RGBA buffer | GOP quirks on real panels |
+| VM end-to-end | `vm/`, QEMU + OVMF | autoboot with an idle USB mouse, key cancel, last-boot memory, Secure Boot; same scenarios against the C chasm for parity | the laptop dock and panel |
+
+Expected values come from independent sources: the owner's real config,
+RefindPlus behaviour observed in the VM, the UEFI spec. Not from re-running
+the code under test.
+
+## Layout
+
+- `rust/chasm-core`: `no_std` + `alloc`, pure logic, host-testable.
+- `rust/chasm`: the `x86_64-unknown-uefi` binary, thin adapters over the
+  `uefi` crate (GOP, text input, simple/absolute pointer, file system,
+  LoadImage/StartImage).
+- `rust/vm`: QEMU + OVMF harness (`/usr/share/edk2/x64/OVMF_*.4m.fd`), a FAT
+  ESP built per scenario, test payload EFI apps that print their name on the
+  serial port and power off, QMP for mouse/key injection and screendumps.
+
+## Analysis and checks
+
+- `cargo clippy` (pedantic), `cargo deny`, Miri on `chasm-core`, fuzzing the
+  config parser.
+- rust-anything (github.com/erkamyaman/rust-anything): its record/replay needs
+  callable units, which RefindPlus's EDK2-bound C does not offer directly, so
+  its approach is applied through the VM: run each scenario on the C chasm and
+  the Rust chasm and diff the outcome (entry booted, serial log, screendump).
+
+## Status
+
+- [x] Branch `rust`, toolchain pinned (`rust/rust-toolchain.toml`), TDD skill installed
+- [x] Seams agreed
+- [ ] Workspace skeleton, first config-parsing slice

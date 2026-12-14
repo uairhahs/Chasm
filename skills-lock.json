@@ -1,0 +1,11 @@
+{
+  "skills": {
+    "tdd": {
+      "commit": "665a2d04a818b88e57e5f535f958794134857c25",
+      "skillPath": "skills/engineering/tdd/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
