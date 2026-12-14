@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use chasm_core::config::{BannerScale, Config};
+use chasm_core::config::{BannerScale, Config, Tool};
 use chasm_core::layout::Layout;
 use chasm_core::render::{Image, Theme};
 
@@ -20,6 +20,7 @@ pub struct Assets {
 /// absolute on its volume).
 pub fn load(
     config: &Config,
+    tools: &[Tool],
     layout: &Layout,
     screen: (u32, u32),
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
@@ -80,8 +81,7 @@ pub fn load(
             )
         })
         .collect();
-    let tool_icons = config
-        .showtools
+    let tool_icons = tools
         .iter()
         .map(|t| {
             let path: Option<String> = icon_path(t.icon_name());

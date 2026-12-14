@@ -412,17 +412,19 @@ impl Vm {
         self.qmp(&cmd);
     }
 
-    /// Wait for the VM to exit; kill it after `timeout`.
-    pub fn wait_exit(&mut self, timeout: Duration) {
+    /// Wait for the VM to exit; kill it after `timeout`. True if it exited
+    /// by itself.
+    pub fn wait_exit(&mut self, timeout: Duration) -> bool {
         let start = Instant::now();
         while start.elapsed() < timeout {
             if self.child.try_wait().unwrap().is_some() {
-                return;
+                return true;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        false
     }
 }
 

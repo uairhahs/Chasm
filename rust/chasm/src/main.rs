@@ -13,12 +13,13 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use chasm_core::config::{self, Config};
+use chasm_core::config::{self, Config, Tool};
 use chasm_core::layout::layout;
 use chasm_core::menu::{
     self, Event, Item, Key, Menu, Motion, Outcome, PointerReport, previous_boot,
 };
 use chasm_core::render::{self, Image, Scene};
+use chasm_core::tools::{self, Action};
 use uefi::boot::ScopedProtocol;
 use uefi::boot::{self, LoadImageSource};
 use uefi::fs::FileSystem;
@@ -29,7 +30,8 @@ use uefi::proto::console::text::{Key as UefiKey, ScanCode};
 use uefi::proto::device_path::build::{self, DevicePathBuilder};
 use uefi::proto::device_path::{DeviceSubType, DeviceType, LoadedImageDevicePath};
 use uefi::proto::loaded_image::LoadedImage;
-use uefi::{CString16, system};
+use uefi::runtime::{self, ResetType, VariableAttributes, VariableVendor};
+use uefi::{CString16, cstr16, system};
 
 /// How often input is polled; also the countdown's tick.
 const POLL: Duration = Duration::from_millis(10);
@@ -57,6 +59,7 @@ fn run() -> Result<(), String> {
     let config = config::parse(&text, &mut |path| read_text(&mut fs, &join(&dir, path)));
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
+    let tools = find_tools(&mut fs, &config.showtools);
     let vars = join(&dir, "vars");
     let previous = if config.use_nvram {
         None // NVRAM storage is not implemented yet; RefindPlus's default is files
@@ -71,13 +74,9 @@ fn run() -> Result<(), String> {
         i32::try_from(size.0).unwrap_or(1024),
         i32::try_from(size.1).unwrap_or(768),
     );
-    let geometry = layout(
-        screen,
-        config.entries.len(),
-        config.showtools.len(),
-        config.mouse_size,
-    );
-    let assets = theme::load(&config, &geometry, size, &mut |path| {
+    let geometry = layout(screen, config.entries.len(), tools.len(), config.mouse_size);
+    let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
+    let assets = theme::load(&config, &shown, &geometry, size, &mut |path| {
         read_bytes(&mut fs, &join(&dir, path))
     });
     let mut frame = Image::solid(size.0, size.1, [0, 0, 0, 255]);
@@ -93,8 +92,9 @@ fn run() -> Result<(), String> {
         Mice::default()
     };
     println!(
-        "chasm: menu ({} entries, {} pointer devices, screen {}x{})",
+        "chasm: menu ({} entries, {} tools, {} pointer devices, screen {}x{})",
         config.entries.len(),
+        tools.len(),
         mice.devices.len(),
         size.0,
         size.1
@@ -129,7 +129,12 @@ fn run() -> Result<(), String> {
                     if let (Item::Entry(i), false) = (item, config.use_nvram) {
                         remember(&mut fs, &vars, titles[i]);
                     }
-                    if let Err(e) = start(&mut fs, &config, item) {
+                    if let Item::Tool(t) = item
+                        && tools[t].0 == Tool::Exit
+                    {
+                        return Ok(());
+                    }
+                    if let Err(e) = start(&mut fs, &config, &tools, item) {
                         println!("chasm: {e}");
                     }
                     redraw = true;
@@ -311,14 +316,81 @@ fn load(fs: &mut FileSystem, file: &str) -> Result<uefi::Handle, String> {
 }
 
 /// Load and start a menu item. Returns if the started image exits.
-fn start(fs: &mut FileSystem, config: &Config, item: Item) -> Result<(), String> {
-    let Item::Entry(i) = item else {
-        return Err("tools are not implemented yet".into());
+fn start(
+    fs: &mut FileSystem,
+    config: &Config,
+    tools: &[(Tool, Option<String>)],
+    item: Item,
+) -> Result<(), String> {
+    let path = match item {
+        Item::Entry(i) => config.entries[i]
+            .loader
+            .as_deref()
+            .ok_or("entry has no loader")?,
+        Item::Tool(t) => {
+            let (tool, path) = &tools[t];
+            match tools::action(*tool) {
+                Action::Launch => path.as_deref().ok_or("tool binary missing")?,
+                Action::Reboot => return reset(ResetType::COLD),
+                Action::Shutdown => return reset(ResetType::SHUTDOWN),
+                Action::Firmware => {
+                    let current = read_u64(cstr16!("OsIndications"));
+                    let value = tools::os_indications_for_firmware(current);
+                    let attrs = VariableAttributes::NON_VOLATILE
+                        | VariableAttributes::BOOTSERVICE_ACCESS
+                        | VariableAttributes::RUNTIME_ACCESS;
+                    runtime::set_variable(
+                        cstr16!("OsIndications"),
+                        &VariableVendor::GLOBAL_VARIABLE,
+                        attrs,
+                        &value.to_le_bytes(),
+                    )
+                    .map_err(|e| format!("cannot set OsIndications: {e}"))?;
+                    return reset(ResetType::COLD);
+                }
+                Action::Exit | Action::Unsupported => return Ok(()),
+            }
+        }
     };
-    let entry = &config.entries[i];
-    let loader = entry.loader.as_deref().ok_or("entry has no loader")?;
-    let image = load(fs, loader)?;
-    boot::start_image(image).map_err(|e| format!("start {loader}: {e}"))
+    let image = load(fs, path)?;
+    boot::start_image(image).map_err(|e| format!("start {path}: {e}"))
+}
+
+/// Reset the machine; only returns (with an error) if the firmware does.
+fn reset(kind: ResetType) -> Result<(), String> {
+    runtime::reset(kind, Status::SUCCESS, None);
+    Err("the firmware did not reset".into())
+}
+
+/// The tools from `showtools` that can run here, each with its binary (for
+/// tools that need one): missing binaries and unsupported tools are dropped.
+fn find_tools(fs: &mut FileSystem, showtools: &[Tool]) -> Vec<(Tool, Option<String>)> {
+    showtools
+        .iter()
+        .filter_map(|&tool| match tools::action(tool) {
+            Action::Launch => tools::candidates(tool)
+                .into_iter()
+                .find(|p| exists(fs, p))
+                .map(|p| (tool, Some(p))),
+            Action::Firmware => {
+                tools::firmware_supported(read_u64(cstr16!("OsIndicationsSupported")))
+                    .then_some((tool, None))
+            }
+            Action::Unsupported => None,
+            _ => Some((tool, None)),
+        })
+        .collect()
+}
+
+fn exists(fs: &mut FileSystem, path: &str) -> bool {
+    CString16::try_from(path).is_ok_and(|p| fs.try_exists(p.as_ref()).unwrap_or(false))
+}
+
+/// A 64-bit global UEFI variable, if set.
+fn read_u64(name: &uefi::CStr16) -> Option<u64> {
+    let mut buf = [0u8; 8];
+    let (data, _) = runtime::get_variable(name, &VariableVendor::GLOBAL_VARIABLE, &mut buf).ok()?;
+    Some(u64::from_le_bytes(data.try_into().ok()?))
 }
 
 /// chasm's own device path with its file node replaced by `file`.
