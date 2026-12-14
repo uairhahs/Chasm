@@ -245,7 +245,18 @@ impl Vm {
     /// If QEMU cannot be started.
     #[must_use]
     pub fn boot(scratch: &Scratch, esp: &Esp, options: Options) -> Self {
-        let img = esp.image(scratch);
+        esp.image(scratch);
+        Self::reboot(scratch, options)
+    }
+
+    /// Boot again from the ESP image a previous `boot` in `scratch` wrote,
+    /// keeping whatever was written to it.
+    ///
+    /// # Panics
+    /// If QEMU cannot be started.
+    #[must_use]
+    pub fn reboot(scratch: &Scratch, options: Options) -> Self {
+        let img = scratch.path().join("esp.img");
         let vars = scratch.path().join("vars.fd");
         std::fs::copy(firmware("edk2-i386-vars.fd"), &vars).unwrap();
         // Copied from the read-only Nix store: make it writable for the firmware.
@@ -543,4 +554,17 @@ impl Vm {
             rgb: bytes[pos + 1..].to_vec(),
         })
     }
+}
+
+/// Replace (or add) a file in a FAT image (mtools).
+///
+/// # Panics
+/// If mtools fails.
+pub fn write_to_image(img: &Path, path: &str, from: &Path) {
+    run(Command::new("mcopy")
+        .arg("-o")
+        .arg("-i")
+        .arg(img)
+        .arg(from)
+        .arg(format!("::/{path}")));
 }

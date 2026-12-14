@@ -290,3 +290,49 @@ fn the_pointer_shows_only_once_a_pointer_has_been_used() {
     m.handle(report(3, 0, false));
     assert!(m.pointer_visible());
 }
+
+mod previous_boot {
+    use chasm_core::menu::{pick_default, previous_boot};
+
+    /// UTF-16LE with a terminating NUL, as RefindPlus's `EfivarSetRaw` writes
+    /// `StoreLoaderName (Entry->me.Title)` to `vars\PreviousBoot`.
+    fn utf16z(s: &str) -> Vec<u8> {
+        s.encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    #[test]
+    fn reads_the_file_refindplus_wrote() {
+        let bytes = utf16z("Load Manual Stanza: CachyOS (previous)");
+        assert_eq!(
+            previous_boot::decode(&bytes).as_deref(),
+            Some("Load Manual Stanza: CachyOS (previous)")
+        );
+    }
+
+    #[test]
+    fn writes_what_refindplus_would_write_for_a_manual_entry() {
+        assert_eq!(
+            previous_boot::encode("CachyOS"),
+            utf16z("Load Manual Stanza: CachyOS")
+        );
+    }
+
+    #[test]
+    fn what_is_written_selects_the_same_entry_again() {
+        let titles = ["CachyOS", "CachyOS (previous)"];
+        let stored = previous_boot::decode(&previous_boot::encode("CachyOS (previous)"));
+        assert_eq!(
+            pick_default(&titles, &["+".to_owned()], stored.as_deref()),
+            1
+        );
+    }
+
+    #[test]
+    fn rejects_empty_or_odd_length_data() {
+        assert_eq!(previous_boot::decode(&[]), None);
+        assert_eq!(previous_boot::decode(&[0x41]), None);
+    }
+}

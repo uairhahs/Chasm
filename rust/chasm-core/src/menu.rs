@@ -302,3 +302,40 @@ impl Motion {
         (x, y)
     }
 }
+
+/// The `PreviousBoot` variable, stored as RefindPlus stores it (also as a file,
+/// `vars\PreviousBoot`, with `use_nvram false`), so switching between chasm
+/// and RefindPlus keeps the last-booted entry.
+pub mod previous_boot {
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    /// Bytes to store after booting the manual entry `title`: RefindPlus's
+    /// menu title for it, UTF-16LE, NUL-terminated.
+    #[must_use]
+    pub fn encode(title: &str) -> Vec<u8> {
+        format!("Load Manual Stanza: {title}")
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    /// The stored name, without the terminating NUL; `None` if the data is
+    /// empty or not UTF-16.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<String> {
+        if bytes.is_empty() || !bytes.len().is_multiple_of(2) {
+            return None;
+        }
+        let units = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|&u| u != 0);
+        let name: String = char::decode_utf16(units).collect::<Result<_, _>>().ok()?;
+        (!name.is_empty()).then_some(name)
+    }
+}

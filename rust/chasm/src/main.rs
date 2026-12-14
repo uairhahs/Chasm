@@ -15,7 +15,9 @@ use core::time::Duration;
 
 use chasm_core::config::{self, Config};
 use chasm_core::layout::layout;
-use chasm_core::menu::{self, Event, Item, Key, Menu, Motion, Outcome, PointerReport};
+use chasm_core::menu::{
+    self, Event, Item, Key, Menu, Motion, Outcome, PointerReport, previous_boot,
+};
 use chasm_core::render::{self, Image, Scene};
 use uefi::boot::ScopedProtocol;
 use uefi::boot::{self, LoadImageSource};
@@ -55,7 +57,13 @@ fn run() -> Result<(), String> {
     let config = config::parse(&text, &mut |path| read_text(&mut fs, &join(&dir, path)));
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
-    let default = menu::pick_default(&titles, &config.default_selection, None);
+    let vars = join(&dir, "vars");
+    let previous = if config.use_nvram {
+        None // NVRAM storage is not implemented yet; RefindPlus's default is files
+    } else {
+        read_bytes(&mut fs, &join(&vars, "PreviousBoot")).and_then(|b| previous_boot::decode(&b))
+    };
+    let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
 
     let mut display = screen::Screen::open();
     let size = display.as_ref().map_or((1024, 768), screen::Screen::size);
@@ -118,6 +126,9 @@ fn run() -> Result<(), String> {
         for event in events {
             match menu.handle(event) {
                 Outcome::Start(item) => {
+                    if let (Item::Entry(i), false) = (item, config.use_nvram) {
+                        remember(&mut fs, &vars, titles[i]);
+                    }
                     if let Err(e) = start(&mut fs, &config, item) {
                         println!("chasm: {e}");
                     }
@@ -196,6 +207,28 @@ fn join(dir: &str, path: &str) -> String {
         path.to_string()
     } else {
         format!("{dir}\\{path}")
+    }
+}
+
+/// Store `title` as the last-booted entry, as RefindPlus does: only when it
+/// changed, so the ESP is not rewritten on every boot.
+fn remember(fs: &mut FileSystem, vars: &str, title: &str) {
+    let file = join(vars, "PreviousBoot");
+    let bytes = previous_boot::encode(title);
+    if read_bytes(fs, &file).as_deref() == Some(bytes.as_slice()) {
+        return;
+    }
+    let (Ok(dir), Ok(path)) = (
+        CString16::try_from(vars),
+        CString16::try_from(file.as_str()),
+    ) else {
+        return;
+    };
+    let written = fs
+        .create_dir_all(dir.as_ref())
+        .and_then(|()| fs.write(path.as_ref(), &bytes));
+    if let Err(e) = written {
+        println!("chasm: cannot store PreviousBoot: {e:?}");
     }
 }
 

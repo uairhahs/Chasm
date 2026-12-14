@@ -10,6 +10,8 @@ use chasm_vm::{Esp, Options, Scratch, Vm, efi, usb_pointer_drivers};
 
 const STARTED: &str = "chasm-payload started:";
 
+const C_CHASM: &str = "Projects/arch-uki/refindplus/out/run/x64_RefindPlus-Artefacts_REL/APP_xx_000---x64_RefindPlus_REL.efi";
+
 const CONFIG: &str = "\
 timeout 2
 enable_mouse
@@ -84,10 +86,7 @@ fn stock_refindplus_never_autoboots_while_a_mouse_sends_idle_reports() {
 
 #[test]
 fn c_chasm_autoboots_while_a_mouse_sends_idle_reports() {
-    let Some(c) = binary(
-        "CHASM_C_EFI",
-        "Projects/arch-uki/refindplus/out/run/x64_RefindPlus-Artefacts_REL/APP_xx_000---x64_RefindPlus_REL.efi",
-    ) else {
+    let Some(c) = binary("CHASM_C_EFI", C_CHASM) else {
         return;
     };
     let line = boot_with_idle_mouse("parity-c", &c, Duration::from_secs(30));
@@ -98,4 +97,68 @@ fn c_chasm_autoboots_while_a_mouse_sends_idle_reports() {
 fn rust_chasm_autoboots_while_a_mouse_sends_idle_reports() {
     let line = boot_with_idle_mouse("parity-rust", &efi("chasm"), Duration::from_secs(30));
     assert!(line.is_some_and(|l| l.contains(r"\EFI\payload\b.efi")));
+}
+
+const REMEMBER: &str = "\
+timeout 1
+scanfor manual
+default_selection \"+,Bravo\"
+menuentry Alpha {
+    loader /EFI/payload/a.efi
+}
+menuentry Bravo {
+    loader /EFI/payload/b.efi
+}
+";
+
+/// Boot `first` with `default_selection` set to Alpha, so it boots and
+/// stores Alpha; then swap in `second` with "+,Bravo" and return what it starts.
+fn remembered_across(
+    name: &str,
+    first: &std::path::Path,
+    second: &std::path::Path,
+) -> Option<String> {
+    let scratch = Scratch::new(name);
+    let payload = efi("chasm-payload");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", first)
+        .file(
+            "EFI/BOOT/config.conf",
+            REMEMBER.replace("\"+,Bravo\"", "Alpha"),
+        )
+        .copy("EFI/payload/a.efi", &payload)
+        .copy("EFI/payload/b.efi", &payload);
+    let mut vm = Vm::boot(&scratch, &esp, Options::default());
+    let line = vm.wait_for(STARTED, Duration::from_secs(30));
+    assert!(
+        line.is_some_and(|l| l.contains(r"\EFI\payload\a.efi")),
+        "first boot: {}",
+        vm.serial()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    drop(vm);
+    let img = scratch.path().join("esp.img");
+    let config = scratch.path().join("config2.conf");
+    std::fs::write(&config, REMEMBER).unwrap();
+    chasm_vm::write_to_image(&img, "EFI/BOOT/BOOTX64.EFI", second);
+    chasm_vm::write_to_image(&img, "EFI/BOOT/config.conf", &config);
+    Vm::reboot(&scratch, Options::default()).wait_for(STARTED, Duration::from_secs(30))
+}
+
+#[test]
+fn refindplus_remembers_what_rust_chasm_stored() {
+    let Some(c) = binary("CHASM_C_EFI", C_CHASM) else {
+        return;
+    };
+    let line = remembered_across("parity-remember-r2c", &efi("chasm"), &c);
+    assert!(line.is_some_and(|l| l.contains(r"\EFI\payload\a.efi")));
+}
+
+#[test]
+fn rust_chasm_remembers_what_refindplus_stored() {
+    let Some(c) = binary("CHASM_C_EFI", C_CHASM) else {
+        return;
+    };
+    let line = remembered_across("parity-remember-c2r", &c, &efi("chasm"));
+    assert!(line.is_some_and(|l| l.contains(r"\EFI\payload\a.efi")));
 }

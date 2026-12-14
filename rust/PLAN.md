@@ -83,7 +83,8 @@ the code under test.
 - [x] VM tests: default entry after the countdown, a real mouse move stops it, idle mouse reports don't (4 tests)
 - [x] Parity in the VM: stock RefindPlus never autoboots while a mouse sends idle reports; the C chasm and the Rust chasm do (3 tests)
 - [x] Graphics in the binary: GOP, theme loading (banner, selection, font, icons, tool icons, `mouse.png`), redraw only when the menu changes; VM test checks screenshot pixels (1 test); `vm/tests/preview.rs` (ignored) renders the laptop's real config and theme for a visual check
-- [ ] `PreviousBoot`, tools row actions, Windows entry by partition, absolute pointers, Secure Boot VM test, screen resolution (OVMF stays at 1280x800; RefindPlus has `resolution`), partial redraws for pointer movement at 3200x2000
+- [x] `PreviousBoot` as a file in `vars\` (RefindPlus's format, written only when it changes); parity tests show RefindPlus and Rust chasm each pick up what the other stored
+- [ ] Tools row actions, Windows entry by partition, absolute pointers, Secure Boot VM test, screen resolution (OVMF stays at 1280x800; RefindPlus has `resolution`), partial redraws for pointer movement at 3200x2000
 - Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
 ## RefindPlus behaviour found while porting

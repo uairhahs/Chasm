@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use chasm_vm::{Esp, Options, Scratch, Vm, efi, usb_pointer_drivers};
+use chasm_core::menu::previous_boot;
+use chasm_vm::{Esp, Options, Scratch, Vm, efi, read_from_image, usb_pointer_drivers};
 
 /// An ESP with chasm as the fallback loader, two payloads, and `config`.
 fn esp(config: &str) -> Esp {
@@ -124,5 +125,48 @@ fn idle_mouse_reports_do_not_stop_the_countdown() {
         line.is_some_and(|l| l.contains(r"\EFI\payload\b.efi")),
         "{}",
         vm.serial()
+    );
+}
+
+#[test]
+fn the_last_booted_entry_is_the_default_next_time() {
+    let scratch = Scratch::new("previous");
+    let config = TWO_ENTRIES.replace("default_selection Bravo", "default_selection \"+,Bravo\"");
+    let config = config.replace("timeout 2", "timeout 1");
+    let mut first = Vm::boot(&scratch, &esp(&config), Options::default());
+    assert!(
+        first
+            .wait_for(MENU_READY, Duration::from_secs(30))
+            .is_some(),
+        "{}",
+        first.serial()
+    );
+    first.key("left");
+    first.key("ret");
+    let line = first.wait_for(STARTED, Duration::from_secs(10));
+    assert!(
+        line.is_some_and(|l| l.contains(r"\EFI\payload\a.efi")),
+        "{}",
+        first.serial()
+    );
+    first.wait_exit(Duration::from_secs(10));
+    drop(first);
+
+    let stored = read_from_image(
+        &scratch.path().join("esp.img"),
+        "EFI/BOOT/vars/PreviousBoot",
+    );
+    assert_eq!(
+        stored,
+        Some(previous_boot::encode("Alpha")),
+        "what RefindPlus would have stored"
+    );
+
+    let second = Vm::reboot(&scratch, Options::default());
+    let line = second.wait_for(STARTED, Duration::from_secs(30));
+    assert!(
+        line.is_some_and(|l| l.contains(r"\EFI\payload\a.efi")),
+        "{}",
+        second.serial()
     );
 }
