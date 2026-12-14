@@ -304,6 +304,9 @@ impl Vm {
         let mut perms = std::fs::metadata(&vars).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
         std::fs::set_permissions(&vars, perms).unwrap();
+        if options.secure_boot {
+            enroll(&vars);
+        }
         let code = firmware(if options.secure_boot {
             "edk2-x86_64-secure-code.fd"
         } else {
@@ -619,4 +622,86 @@ pub fn write_to_image(img: &Path, path: &str, from: &Path) {
         .arg(img)
         .arg(from)
         .arg(format!("::/{path}")));
+}
+
+/// virt-firmware's `crypt-r` dependency does not build on Python 3.13.
+const VIRT_FIRMWARE: [&str; 5] = [
+    "--python",
+    "3.12",
+    "--from",
+    "virt-firmware==26.12",
+    "virt-fw-vars",
+];
+
+/// The test Secure Boot key and certificate (made once per test process):
+/// `(key, cert)`. Throwaway; never use it outside the VM.
+///
+/// # Panics
+/// If openssl fails.
+#[must_use]
+pub fn test_key() -> (PathBuf, PathBuf) {
+    static MADE: Mutex<bool> = Mutex::new(false);
+    let mut made = MADE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = workspace().join(format!("target/vm/sb-key-{}", std::process::id()));
+    let (key, cert) = (dir.join("db.key"), dir.join("db.crt"));
+    if !*made {
+        std::fs::create_dir_all(&dir).unwrap();
+        run(Command::new("openssl")
+            .args([
+                "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            ])
+            .args(["-subj", "/CN=chasm VM test key/"])
+            .arg("-keyout")
+            .arg(&key)
+            .arg("-out")
+            .arg(&cert));
+        *made = true;
+    }
+    (key, cert)
+}
+
+/// Copy of `file` signed with the test key (signed once per test process).
+///
+/// # Panics
+/// If sbsign fails.
+#[must_use]
+pub fn signed(file: &Path) -> PathBuf {
+    static DONE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut done = DONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (key, cert) = test_key();
+    let out = key.with_file_name(file.file_name().unwrap());
+    if done.contains(&out) {
+        return out;
+    }
+    done.push(out.clone());
+    run(Command::new("sbsign")
+        .arg("--key")
+        .arg(&key)
+        .arg("--cert")
+        .arg(&cert)
+        .arg("--output")
+        .arg(&out)
+        .arg(file));
+    out
+}
+
+/// Enroll the test certificate as PK, KEK and db and turn Secure Boot on.
+fn enroll(vars: &Path) {
+    const OWNER: &str = "a0baa8a3-041d-48a8-bc87-c36d121b5e3d";
+    let (_, cert) = test_key();
+    let template = firmware("edk2-i386-vars.fd");
+    let mut cmd = Command::new("uvx");
+    cmd.args(VIRT_FIRMWARE)
+        .arg("-i")
+        .arg(&template)
+        .arg("-o")
+        .arg(vars);
+    for flag in ["--set-pk", "--add-kek", "--add-db"] {
+        cmd.arg(flag).arg(OWNER).arg(&cert);
+    }
+    run(cmd.args(["--secure-boot", "--no-microsoft"]));
 }
