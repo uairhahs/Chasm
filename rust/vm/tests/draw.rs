@@ -75,3 +75,49 @@ fn draws_the_background_colour_and_each_entry_icon_in_its_tile() {
     assert_eq!(shot.pixel(ax, ay), [200, 0, 0], "Alpha's icon");
     assert_eq!(shot.pixel(bx, by), [0, 200, 0], "Bravo's icon");
 }
+
+#[test]
+fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
+    const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+    let scratch = Scratch::new("draw-pointer");
+    let config = "timeout 0\nenable_mouse\nicons_dir /EFI/icons\nscreen_rgb 21 18 23\nmenuentry A {\n    loader /x.efi\n}\n";
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", config)
+        .file("EFI/icons/mouse.png", png_solid(16, 16, MAGENTA))
+        .copy(
+            "EFI/BOOT/drivers_x64/UsbMouseDxe.efi",
+            &chasm_vm::usb_pointer_drivers().join("UsbMouseDxe.efi"),
+        );
+    let mut vm = Vm::boot(
+        &scratch,
+        &esp,
+        Options {
+            usb_mouse: true,
+            ..Options::default()
+        },
+    );
+    let line = vm
+        .wait_for("chasm: menu", Duration::from_secs(30))
+        .unwrap_or_else(|| vm.serial());
+    assert!(line.contains("1 pointer devices"), "{line}");
+    let rel =
+        |axis: &str, v: i32| format!(r#"{{"type":"rel","data":{{"axis":"{axis}","value":{v}}}}}"#);
+    let magenta = |s: &Screen| {
+        (0..s.height)
+            .flat_map(|y| (0..s.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| s.pixel(x, y) == [255, 0, 255])
+            .count()
+    };
+    for step in [40, -90] {
+        vm.input(&[&rel("x", step), &rel("y", step)]);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let shot = screen_until(&mut vm, &scratch, |s| magenta(s) > 0);
+    let size = (
+        i32::try_from(shot.width).unwrap(),
+        i32::try_from(shot.height).unwrap(),
+    );
+    let pointer = layout(size, 1, 0, None).pointer;
+    assert_eq!(magenta(&shot), (pointer * pointer) as usize);
+}

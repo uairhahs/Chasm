@@ -121,6 +121,28 @@ impl Image {
         out
     }
 
+    /// A copy of the `w` x `h` area at (`x`, `y`), clipped to the image;
+    /// `None` if nothing of it is inside.
+    #[must_use]
+    pub fn region(&self, x: i32, y: i32, w: u32, h: u32) -> Option<Self> {
+        let x0 = u32::try_from(x).ok().filter(|&x| x < self.width)?;
+        let y0 = u32::try_from(y).ok().filter(|&y| y < self.height)?;
+        let (w, h) = (w.min(self.width - x0), h.min(self.height - y0));
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let mut pixels = Vec::with_capacity((w * h) as usize);
+        for row in y0..y0 + h {
+            let start = (row * self.width + x0) as usize;
+            pixels.extend_from_slice(&self.pixels[start..start + w as usize]);
+        }
+        Some(Self {
+            width: w,
+            height: h,
+            pixels,
+        })
+    }
+
     /// Draw `src` stretched to `w` x `h`; no copy when it already has that size
     /// (callers scale assets once per screen size, not every frame).
     pub fn draw_fit(&mut self, src: &Self, x: i32, y: i32, w: u32, h: u32) {
@@ -303,4 +325,20 @@ pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
 
 fn to_i32(n: u32) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// The screen area under the pointer at `at`, as `base` (a frame rendered
+/// without the pointer) plus the pointer drawn `size` square: what a full
+/// redraw would show there. Returns its top-left corner and pixels; `None`
+/// when the pointer is off-screen.
+#[must_use]
+pub fn pointer_patch(
+    base: &Image,
+    pointer: &Image,
+    at: (i32, i32),
+    size: u32,
+) -> Option<(i32, i32, Image)> {
+    let mut patch = base.region(at.0, at.1, size, size)?;
+    patch.draw_fit(pointer, 0, 0, size, size);
+    Some((at.0, at.1, patch))
 }

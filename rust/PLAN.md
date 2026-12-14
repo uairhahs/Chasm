@@ -89,7 +89,8 @@ the code under test.
 - [x] Touch (`enable_touch`, which turns `enable_mouse` off as in RefindPlus): absolute pointers mapped min..max onto the screen (RefindPlus ignores the minimum, divides by the maximum and can land one pixel off-screen); no cursor in touch mode; the console splitter's merged copy of each pointer is skipped. VM: edk2's absolute driver over a USB mouse (QEMU's usb-tablet is not understood by it)
 - [x] Secure Boot in the VM: a throwaway key enrolled as PK, KEK and db (virt-firmware 26.12 on Python 3.12, no Microsoft keys); a signed chasm starts a signed loader and refuses an unsigned one, and the firmware refuses an unsigned chasm
 - [x] Screen mode: the largest width + height by default (as RefindPlus), `resolution W H` exact match, `resolution N` mode number (counting working modes only, because the uefi crate's mode list skips failed queries; RefindPlus also reads a mode's info before checking its query succeeded). OVMF offers no 3200x2000; the preview test runs at 4096x2160, the same x2 icon scaling
-- [ ] partial redraws for pointer movement at 3200x2000
+- [x] Pointer moves repaint only the old and new pointer squares (a full redraw at 3200x2000 measured 21 ms on the dev machine's CPU before the blit); full redraws only when the selection or countdown changes. VM test counts pointer pixels after two moves (fails with two pointers if the restore is skipped)
+- [ ] Real-hardware trial on the laptop
 - Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
 ## RefindPlus behaviour found while porting

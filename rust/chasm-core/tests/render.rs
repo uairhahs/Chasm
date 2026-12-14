@@ -212,3 +212,61 @@ fn tool_icons_are_centred_in_the_tool_tiles() {
     assert_eq!(fb.pixel(936, 636), GREEN);
     assert_eq!(fb.pixel(935, 636), [21, 18, 23, 255]);
 }
+
+mod pointer_patch {
+    use super::*;
+    use chasm_core::render::pointer_patch;
+
+    const BLUE: [u8; 4] = [0, 0, 255, 200];
+
+    fn pointer_theme() -> Theme {
+        Theme {
+            pointer: Some(Image::solid(16, 16, BLUE)),
+            ..theme()
+        }
+    }
+
+    #[test]
+    fn a_patch_matches_the_same_area_of_a_full_redraw() {
+        let icons = [Some(Image::solid(128, 128, GREEN)), None];
+        let at = (812, 470); // over the first tile, so it blends with an icon
+        let full = draw(
+            &pointer_theme(),
+            &Scene {
+                pointer: Some(at),
+                ..two_entries(&icons)
+            },
+            (1920, 1080),
+        );
+        let base = draw(&pointer_theme(), &two_entries(&icons), (1920, 1080));
+        let pointer = pointer_theme().pointer.unwrap();
+        let (x, y, patch) = pointer_patch(&base, &pointer, at, 16).unwrap();
+        assert_eq!((x, y, patch.width(), patch.height()), (812, 470, 16, 16));
+        for py in 0..16 {
+            for px in 0..16 {
+                assert_eq!(
+                    patch.pixel(px, py),
+                    full.pixel(812 + px, 470 + py),
+                    "({px}, {py})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_patch_at_the_edge_is_clipped_to_the_screen() {
+        let base = draw(&theme(), &scene(), (1920, 1080));
+        let pointer = Image::solid(16, 16, BLUE);
+        let (x, y, patch) = pointer_patch(&base, &pointer, (1910, 1075), 16).unwrap();
+        assert_eq!((x, y, patch.width(), patch.height()), (1910, 1075, 10, 5));
+        assert!(pointer_patch(&base, &pointer, (1920, 0), 16).is_none());
+    }
+
+    #[test]
+    fn restoring_is_a_patch_without_the_pointer() {
+        let base = draw(&theme(), &scene(), (1920, 1080));
+        let region = base.region(100, 50, 16, 16).unwrap();
+        assert_eq!(region.pixel(0, 0), base.pixel(100, 50));
+        assert_eq!(region.pixel(15, 15), base.pixel(115, 65));
+    }
+}

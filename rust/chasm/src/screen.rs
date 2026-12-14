@@ -49,6 +49,15 @@ impl Screen {
 
     /// Copy `frame` (which must be the screen's size) to the display.
     pub fn show(&mut self, frame: &Image) {
+        self.show_at(frame, 0, 0);
+    }
+
+    /// Copy `image` to the display with its top-left corner at (`x`, `y`).
+    pub fn show_at(&mut self, image: &Image, x: i32, y: i32) {
+        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+            return;
+        };
+        let frame = image;
         self.pixels.clear();
         self.pixels.extend(
             frame
@@ -60,7 +69,7 @@ impl Screen {
         let _ = self.gop.blt(BltOp::BufferToVideo {
             buffer: &self.pixels,
             src: BltRegion::Full,
-            dest: (0, 0),
+            dest: (x, y),
             dims,
         });
     }

@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use chasm_core::config::{self, Config, Tool};
-use chasm_core::layout::layout;
+use chasm_core::layout::{Layout, layout};
 use chasm_core::menu::{
     self, AbsoluteRange, Event, Item, Key, Menu, Motion, Outcome, PointerReport, previous_boot,
 };
@@ -82,7 +82,6 @@ fn run() -> Result<(), String> {
     let assets = theme::load(&config, &shown, &geometry, size, &mut |path| {
         read_bytes(&mut fs, &join(&dir, path))
     });
-    let mut frame = Image::solid(size.0, size.1, [0, 0, 0, 255]);
     let mut menu = Menu::new(
         geometry.targets(),
         Item::Entry(default),
@@ -100,18 +99,15 @@ fn run() -> Result<(), String> {
         size.1
     );
     let mut redraw = true;
+    let mut painter = Painter {
+        frame: Image::solid(size.0, size.1, [0, 0, 0, 255]),
+        drawn: None,
+        shown_pointer: None,
+    };
     loop {
         if redraw && let Some(display) = display.as_mut() {
-            let scene = Scene {
-                titles: &titles,
-                icons: &assets.icons,
-                tool_icons: &assets.tool_icons,
-                selected: menu.selected(),
-                countdown: menu.countdown(),
-                pointer: (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer()),
-            };
-            render::render(&mut frame, &geometry, &assets.theme, &scene);
-            display.show(&frame);
+            let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
+            painter.paint(display, &menu, cursor, &titles, &assets, &geometry);
             redraw = false;
         }
         let mut events = Vec::new();
@@ -186,6 +182,59 @@ impl Mice {
                 left: bool::from(state.left_button),
             }));
         }
+    }
+}
+
+/// Draws the menu: the frame is rendered without the pointer and the
+/// pointer is patched on top, so moving it repaints two small squares
+/// instead of the whole screen.
+struct Painter {
+    frame: Image,
+    /// Selection and countdown the frame shows.
+    drawn: Option<(Item, Option<u32>)>,
+    shown_pointer: Option<(i32, i32)>,
+}
+
+impl Painter {
+    fn paint(
+        &mut self,
+        display: &mut screen::Screen,
+        menu: &Menu,
+        pointer: Option<(i32, i32)>,
+        titles: &[&str],
+        assets: &theme::Assets,
+        geometry: &Layout,
+    ) {
+        let key = (menu.selected(), menu.countdown());
+        if self.drawn != Some(key) {
+            let scene = Scene {
+                titles,
+                icons: &assets.icons,
+                tool_icons: &assets.tool_icons,
+                selected: key.0,
+                countdown: key.1,
+                pointer: None,
+            };
+            render::render(&mut self.frame, geometry, &assets.theme, &scene);
+            display.show(&self.frame);
+            self.drawn = Some(key);
+            self.shown_pointer = None;
+        }
+        if pointer == self.shown_pointer {
+            return;
+        }
+        let size = geometry.pointer;
+        if let Some((x, y)) = self.shown_pointer
+            && let Some(old) = self.frame.region(x, y, size, size)
+        {
+            display.show_at(&old, x, y);
+        }
+        if let (Some(at), Some(image)) = (pointer, assets.theme.pointer.as_ref())
+            && let Some((x, y, patch)) = render::pointer_patch(&self.frame, image, at, size)
+        {
+            display.show_at(&patch, x, y);
+        }
+        self.shown_pointer = pointer;
     }
 }
 
