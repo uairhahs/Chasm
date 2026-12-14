@@ -2528,11 +2528,20 @@ UINTN DrawMenuScreen (
                 ElapsCount =                   1;
                 Input      = WaitForInput (1000); // 1s Timeout
 
-                if (Input == INPUT_KEY ||
-                    Input == INPUT_POINTER
-                ) {
+                if (Input == INPUT_KEY) {
                     TimeSinceKeystroke = 0;
                     continue;
+                }
+
+                if (Input == INPUT_POINTER) {
+                    // A pointer's wait event also fires for reports without
+                    // movement (idle reports from wireless receivers), which
+                    // used to stall the countdown for good. Real input is
+                    // caught by pdUpdateState() at the top of the loop and
+                    // cancels the timeout there. Here, count the wake-up as
+                    // 0.1 s, pausing for it, so the countdown keeps running.
+                    // DA-TAG: 100 Loops == 1 Sec
+                    RefitStall (10);
                 }
 
                 if (Input == INPUT_TIMEOUT) {

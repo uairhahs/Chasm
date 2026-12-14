@@ -487,6 +487,11 @@ EFI_STATUS pdUpdateState (VOID) {
     BOOLEAN                    LastHolding;
     EFI_SIMPLE_POINTER_STATE   SPointerState;
     EFI_ABSOLUTE_POINTER_STATE APointerState;
+    // Last absolute-pointer report, to tell real input from repeats (see below)
+    static BOOLEAN             HaveLastAbs    = FALSE;
+    static UINT64              LastAbsX       = 0;
+    static UINT64              LastAbsY       = 0;
+    static UINT32              LastAbsButtons = 0;
 
 
     Status = EFI_NOT_READY;
@@ -504,6 +509,28 @@ EFI_STATUS pdUpdateState (VOID) {
                 ProtocolA[Index], &APointerState
             );
             if (EFI_ERROR(Status)) continue; // 'for' loop
+
+            // Some firmware drivers return EFI_SUCCESS for every report, not
+            // only on change as the UEFI spec requires. Treat a report with the
+            // same position and buttons as the last one (or a first report
+            // without a touch) as no input, so it does not cancel the timeout.
+            if (APointerState.ActiveButtons == LastAbsButtons && (
+                    !HaveLastAbs || (
+                        APointerState.CurrentX == LastAbsX &&
+                        APointerState.CurrentY == LastAbsY
+                    )
+                )
+            ) {
+                HaveLastAbs = TRUE;
+                LastAbsX    = APointerState.CurrentX;
+                LastAbsY    = APointerState.CurrentY;
+                Status      = EFI_NOT_READY;
+                continue; // 'for' loop
+            }
+            HaveLastAbs    = TRUE;
+            LastAbsX       = APointerState.CurrentX;
+            LastAbsY       = APointerState.CurrentY;
+            LastAbsButtons = APointerState.ActiveButtons;
 
             TempUINT64 = DivU64x64Remainder (
                 (UINT64) APointerState.CurrentX *
@@ -535,6 +562,19 @@ EFI_STATUS pdUpdateState (VOID) {
                 ProtocolS[Index], &SPointerState
             );
             if (EFI_ERROR(Status)) continue; // 'for' loop
+
+            // EDK2's UsbMouseDxe flags every HID report as a state change, so
+            // receivers that send idle reports (e.g. high-polling-rate wireless
+            // dongles) return EFI_SUCCESS with no movement. Ignore those.
+            if (SPointerState.RelativeMovementX == 0 &&
+                SPointerState.RelativeMovementY == 0 &&
+                SPointerState.RelativeMovementZ == 0 &&
+                SPointerState.LeftButton  == LastHolding &&
+                !SPointerState.RightButton
+            ) {
+                Status = EFI_NOT_READY;
+                continue; // 'for' loop
+            }
 
             TempINT64 = (INT64) State.X + DivS64x64Remainder (
                 (INT64) SPointerState.RelativeMovementX *
