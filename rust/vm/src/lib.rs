@@ -403,7 +403,7 @@ impl Vm {
             let serial = self.serial.lock().unwrap();
             let complete = serial.rfind('\n').map_or("", |end| &serial[..end]);
             if let Some(line) = complete.lines().find(|l| l.contains(needle)) {
-                return Some(line.to_owned());
+                return Some(line.trim_end().to_owned());
             }
             drop(serial);
             std::thread::sleep(Duration::from_millis(50));
