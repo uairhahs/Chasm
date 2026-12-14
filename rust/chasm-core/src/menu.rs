@@ -306,6 +306,35 @@ impl Motion {
     }
 }
 
+/// An absolute pointer's coordinate range (`EFI_ABSOLUTE_POINTER_MODE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbsoluteRange {
+    pub min: (u64, u64),
+    pub max: (u64, u64),
+}
+
+/// Map an absolute pointer position onto the screen: the device's range
+/// covers the screen from its first to its last pixel, values outside are
+/// clamped. `None` when an axis has an empty range (RefindPlus divides by the
+/// maximum there).
+#[must_use]
+pub fn absolute_to_screen(
+    at: (u64, u64),
+    range: AbsoluteRange,
+    screen: (i32, i32),
+) -> Option<(i32, i32)> {
+    fn axis(v: u64, min: u64, max: u64, size: i32) -> Option<i32> {
+        let span = max.checked_sub(min).filter(|&s| s > 0)?;
+        let last = u128::from(u32::try_from(size.max(1) - 1).unwrap_or(0));
+        let offset = u128::from(v.clamp(min, max) - min);
+        i32::try_from(offset * last / u128::from(span)).ok()
+    }
+    Some((
+        axis(at.0, range.min.0, range.max.0, screen.0)?,
+        axis(at.1, range.min.1, range.max.1, screen.1)?,
+    ))
+}
+
 /// The `PreviousBoot` variable, stored as RefindPlus stores it (also as a file,
 /// `vars\PreviousBoot`, with `use_nvram false`), so switching between chasm
 /// and RefindPlus keeps the last-booted entry.

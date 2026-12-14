@@ -157,3 +157,18 @@ fn tools_use_the_refindplus_icon_names() {
     assert_eq!(Tool::Reboot.icon_name(), "func_reset");
     assert_eq!(Tool::Gdisk.icon_name(), "tool_part");
 }
+
+#[test]
+fn enable_touch_turns_on_touch_and_turns_off_the_mouse() {
+    // RefindPlus config.c: touch and mouse are exclusive, touch wins.
+    let c = config::parse("enable_mouse\nenable_touch\n", &mut |_| None);
+    assert!(c.enable_touch);
+    assert!(!c.enable_mouse);
+}
+
+#[test]
+fn laptop_uses_the_mouse_not_touch() {
+    let c = parse_laptop();
+    assert!(c.enable_mouse);
+    assert!(!c.enable_touch);
+}

@@ -17,7 +17,7 @@ use core::time::Duration;
 use chasm_core::config::{self, Config, Tool};
 use chasm_core::layout::layout;
 use chasm_core::menu::{
-    self, Event, Item, Key, Menu, Motion, Outcome, PointerReport, previous_boot,
+    self, AbsoluteRange, Event, Item, Key, Menu, Motion, Outcome, PointerReport, previous_boot,
 };
 use chasm_core::render::{self, Image, Scene};
 use chasm_core::tools::{self, Action};
@@ -27,7 +27,7 @@ use uefi::boot::{self, LoadImageSource};
 use uefi::fs::FileSystem;
 use uefi::prelude::*;
 use uefi::println;
-use uefi::proto::console::pointer::Pointer;
+use uefi::proto::console::pointer::{AbsolutePointer, Pointer};
 use uefi::proto::console::text::{Key as UefiKey, ScanCode};
 use uefi::proto::device_path::build::{self, DevicePathBuilder};
 use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType, LoadedImageDevicePath};
@@ -89,16 +89,13 @@ fn run() -> Result<(), String> {
         config.timeout.unwrap_or(0),
         screen,
     );
-    let mut mice = if config.enable_mouse {
-        Mice::open(config.mouse_speed.unwrap_or(4))
-    } else {
-        Mice::default()
-    };
+    let (mut mice, mut touch) = open_pointers(&config, screen);
     println!(
-        "chasm: menu ({} entries, {} tools, {} pointer devices, screen {}x{})",
+        "chasm: menu ({} entries, {} tools, {} pointer devices, {} touch devices, screen {}x{})",
         config.entries.len(),
         tools.len(),
         mice.devices.len(),
+        touch.devices.len(),
         size.0,
         size.1
     );
@@ -111,7 +108,7 @@ fn run() -> Result<(), String> {
                 tool_icons: &assets.tool_icons,
                 selected: menu.selected(),
                 countdown: menu.countdown(),
-                pointer: menu.pointer_visible().then(|| menu.pointer()),
+                pointer: (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer()),
             };
             render::render(&mut frame, &geometry, &assets.theme, &scene);
             display.show(&frame);
@@ -122,6 +119,7 @@ fn run() -> Result<(), String> {
             events.push(Event::Key(key));
         }
         mice.poll(&mut events);
+        touch.poll(&mut events);
         if events.is_empty() {
             boot::stall(POLL);
             events.push(Event::Tick { ms: 10 });
@@ -159,14 +157,7 @@ struct Mice {
 
 impl Mice {
     fn open(speed: u32) -> Self {
-        // Firmware often leaves USB mice without a driver. Bind drivers to
-        // USB devices only, not everything (RefindPlus connects all
-        // controllers, which is slow with a dock full of devices).
-        for usb in boot::find_handles::<uefi::proto::usb::io::UsbIo>().unwrap_or_default() {
-            let _ = boot::connect_controller(usb, &[], None, false);
-        }
-        let devices = boot::find_handles::<Pointer>()
-            .unwrap_or_default()
+        let devices = real_devices::<Pointer>()
             .into_iter()
             .filter_map(|h| boot::open_protocol_exclusive::<Pointer>(h).ok())
             .collect();
@@ -194,6 +185,92 @@ impl Mice {
                 dy,
                 left: bool::from(state.left_button),
             }));
+        }
+    }
+}
+
+/// The pointer devices `config` asks for.
+fn open_pointers(config: &Config, screen: (i32, i32)) -> (Mice, Touch) {
+    if config.enable_mouse || config.enable_touch {
+        connect_usb();
+    }
+    let mice = if config.enable_mouse {
+        Mice::open(config.mouse_speed.unwrap_or(4))
+    } else {
+        Mice::default()
+    };
+    let touch = if config.enable_touch {
+        Touch::open(screen)
+    } else {
+        Touch::default()
+    };
+    for (_, range) in &touch.devices {
+        println!(
+            "chasm: touch device {}..{} x {}..{}",
+            range.min.0, range.max.0, range.min.1, range.max.1
+        );
+    }
+    (mice, touch)
+}
+
+/// Firmware often leaves USB pointers without a driver. Bind drivers to USB
+/// devices only, not everything (RefindPlus connects all controllers, which
+/// is slow with a dock full of devices).
+fn connect_usb() {
+    for usb in boot::find_handles::<uefi::proto::usb::io::UsbIo>().unwrap_or_default() {
+        let _ = boot::connect_controller(usb, &[], None, false);
+    }
+}
+
+/// Handles with protocol `P`, without the console splitter's virtual device:
+/// it merges every pointer onto the console handle, which also has the text
+/// input protocol, and reading it as well would repeat each report.
+fn real_devices<P: uefi::proto::ProtocolPointer + ?Sized>() -> Vec<uefi::Handle> {
+    let consoles = boot::find_handles::<uefi::proto::console::text::Input>().unwrap_or_default();
+    boot::find_handles::<P>()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| !consoles.contains(h))
+        .collect()
+}
+
+/// Absolute pointer devices (touchscreens, tablets).
+#[derive(Default)]
+struct Touch {
+    devices: Vec<(ScopedProtocol<AbsolutePointer>, AbsoluteRange)>,
+    screen: (i32, i32),
+}
+
+impl Touch {
+    fn open(screen: (i32, i32)) -> Self {
+        let devices = real_devices::<AbsolutePointer>()
+            .into_iter()
+            .filter_map(|h| boot::open_protocol_exclusive::<AbsolutePointer>(h).ok())
+            .map(|device| {
+                let mode = device.mode();
+                let range = AbsoluteRange {
+                    min: (mode.absolute_min_x, mode.absolute_min_y),
+                    max: (mode.absolute_max_x, mode.absolute_max_y),
+                };
+                (device, range)
+            })
+            .collect();
+        Self { devices, screen }
+    }
+
+    /// One touch event per device that has a report on the screen.
+    fn poll(&mut self, events: &mut Vec<Event>) {
+        for (device, range) in &mut self.devices {
+            let Ok(Some(state)) = device.read_state() else {
+                continue;
+            };
+            let at = (state.current_x, state.current_y);
+            let Some((x, y)) = menu::absolute_to_screen(at, *range, self.screen) else {
+                continue;
+            };
+            // EFI_ABSP_TouchActive
+            let down = state.active_buttons & 1 != 0;
+            events.push(Event::Touch { x, y, down });
         }
     }
 }

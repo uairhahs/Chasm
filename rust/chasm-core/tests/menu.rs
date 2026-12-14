@@ -349,3 +349,67 @@ fn the_countdown_starts_the_default_only_once() {
     assert_eq!(m.handle(Event::Tick { ms: 10 }), Outcome::Wait);
     assert_eq!(m.countdown(), None);
 }
+
+mod absolute {
+    use chasm_core::menu::{AbsoluteRange, absolute_to_screen};
+
+    const RANGE: AbsoluteRange = AbsoluteRange {
+        min: (0, 0),
+        max: (32767, 32767),
+    };
+
+    #[test]
+    fn the_device_range_maps_onto_the_whole_screen() {
+        assert_eq!(
+            absolute_to_screen((0, 0), RANGE, (1920, 1080)),
+            Some((0, 0))
+        );
+        assert_eq!(
+            absolute_to_screen((32767, 32767), RANGE, (1920, 1080)),
+            Some((1919, 1079))
+        );
+    }
+
+    #[test]
+    fn the_middle_of_the_range_is_the_middle_of_the_screen() {
+        // 16384 * 1919 / 32767 = 959.53 -> 959; 16384 * 1079 / 32767 = 539.5 -> 539.
+        assert_eq!(
+            absolute_to_screen((16384, 16384), RANGE, (1920, 1080)),
+            Some((959, 539))
+        );
+    }
+
+    #[test]
+    fn a_non_zero_minimum_is_respected() {
+        let r = AbsoluteRange {
+            min: (100, 200),
+            max: (1100, 1200),
+        };
+        assert_eq!(
+            absolute_to_screen((100, 200), r, (1001, 1001)),
+            Some((0, 0))
+        );
+        assert_eq!(
+            absolute_to_screen((600, 700), r, (1001, 1001)),
+            Some((500, 500))
+        );
+    }
+
+    #[test]
+    fn values_outside_the_range_are_clamped() {
+        let r = AbsoluteRange {
+            min: (100, 100),
+            max: (200, 200),
+        };
+        assert_eq!(absolute_to_screen((0, 999), r, (101, 101)), Some((0, 100)));
+    }
+
+    #[test]
+    fn an_empty_range_is_ignored_instead_of_dividing_by_zero() {
+        let r = AbsoluteRange {
+            min: (0, 0),
+            max: (0, 32767),
+        };
+        assert_eq!(absolute_to_screen((0, 5), r, (1920, 1080)), None);
+    }
+}

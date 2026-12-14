@@ -26,6 +26,8 @@ pub struct Config {
     /// `default_selection` entries in priority order; `+` is the last-booted entry.
     pub default_selection: Vec<String>,
     pub enable_mouse: bool,
+    /// Read absolute pointers (touchscreens); turns `enable_mouse` off.
+    pub enable_touch: bool,
     /// Pointer size in pixels; values under 16 are ignored, as in RefindPlus.
     pub mouse_size: Option<u32>,
     /// Pointer speed, clamped to 1..=32.
@@ -117,6 +119,9 @@ pub struct MenuEntry {
 pub fn parse(text: &str, include: IncludeLoader) -> Config {
     let mut config = Config::default();
     read(&mut config, text, Some(include));
+    if config.enable_touch {
+        config.enable_mouse = false;
+    }
     config
 }
 
@@ -133,6 +138,7 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
             "selection_big" => config.selection_big = value,
             "selection_small" => config.selection_small = value,
             "enable_mouse" => config.enable_mouse = boolean(&tokens),
+            "enable_touch" => config.enable_touch = boolean(&tokens),
             "use_nvram" => config.use_nvram = boolean(&tokens),
             "decline_help_text" => config.decline_help_text = boolean(&tokens),
             "mouse_size" => {

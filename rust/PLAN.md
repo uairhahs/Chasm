@@ -86,7 +86,8 @@ the code under test.
 - [x] `PreviousBoot` as a file in `vars\` (RefindPlus's format, written only when it changes); parity tests show RefindPlus and Rust chasm each pick up what the other stored
 - [x] Tools row: shell, gdisk and memtest searched in RefindPlus's folders and names; reboot, shutdown, firmware (offered only when `OsIndicationsSupported` allows it), exit. Unlike RefindPlus, tools whose binary is missing are hidden instead of shown as empty submenus; `about` is not supported and is hidden
 - [x] `volume` lines: every word is tried against partition GUIDs (GUIDs only) and filesystem labels / partition names; falls back to chasm's own volume when nothing matches or the loader is not on the matched one. A parity test shows RefindPlus cannot boot from the laptop's `volume UUID <guid>` line
-- [ ] absolute pointers, Secure Boot VM test, screen resolution (OVMF stays at 1280x800; RefindPlus has `resolution`), partial redraws for pointer movement at 3200x2000
+- [x] Touch (`enable_touch`, which turns `enable_mouse` off as in RefindPlus): absolute pointers mapped min..max onto the screen (RefindPlus ignores the minimum, divides by the maximum and can land one pixel off-screen); no cursor in touch mode; the console splitter's merged copy of each pointer is skipped. VM: edk2's absolute driver over a USB mouse (QEMU's usb-tablet is not understood by it)
+- [ ] Secure Boot VM test, screen resolution (OVMF stays at 1280x800; RefindPlus has `resolution`), partial redraws for pointer movement at 3200x2000
 - Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
 ## RefindPlus behaviour found while porting
