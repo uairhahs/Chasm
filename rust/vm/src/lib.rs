@@ -399,15 +399,13 @@ impl Vm {
     pub fn wait_for(&self, needle: &str, timeout: Duration) -> Option<String> {
         let start = Instant::now();
         while start.elapsed() < timeout {
-            if let Some(line) = self
-                .serial
-                .lock()
-                .unwrap()
-                .lines()
-                .find(|l| l.contains(needle))
-            {
+            // Only complete lines: the serial reader may be mid-line.
+            let serial = self.serial.lock().unwrap();
+            let complete = serial.rfind('\n').map_or("", |end| &serial[..end]);
+            if let Some(line) = complete.lines().find(|l| l.contains(needle)) {
                 return Some(line.to_owned());
             }
+            drop(serial);
             std::thread::sleep(Duration::from_millis(50));
         }
         None
