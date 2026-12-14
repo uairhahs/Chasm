@@ -68,7 +68,8 @@ the code under test.
 - [x] Workspace skeleton (`chasm-core`, clippy pedantic, `unsafe` forbidden, builds for `x86_64-unknown-uefi`)
 - [x] Config parsing seam: tokenizer, includes, stanzas, every setting laptop uses (14 tests)
 - [x] Menu + countdown seam: countdown, idle pointer reports, mouse and touch, keys, default entry (18 tests)
-- [ ] Layout + rendering seam
+- [x] Layout seam: HiDPI icon scaling, centred rows, click targets (4 tests)
+- [ ] Rendering seam: PNG (zune-png, no_std), fill-scaled banner, icons with alpha, selection, font strip
 - [ ] UEFI binary and VM end-to-end seam
 
 ## RefindPlus behaviour found while porting
