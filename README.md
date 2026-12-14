@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> **chasm**: a personal, AI-assisted fork of RefindPlus, not affiliated with the RefindPlus or rEFInd projects.
+> Branch `chasm` holds the changes; see [CHASM.md](CHASM.md). Everything below is upstream's README.
+
 <div align="center">
 
 # RefindPlus

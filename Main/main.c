@@ -80,7 +80,7 @@ __attribute__((used, section(".sbat"), visibility("default")))
 const char sbat_section[] =
 "sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md\n"
 "refindplus,1,Dayo Akanji,refindplus," VERSION_STRING_ASCII ",https://github.com/refindplusrepo\n"
-"refindplus.user,1,A User,refindplus_user,1.0.0,https://example.org/\n";
+"refindplus.chasm,1,uairhahs,chasm," VERSION_STRING_ASCII ",https://github.com/uairhahs/chasm\n";
 
 // Shield 'sbat_section' from garbage collection
 __attribute__((used))
