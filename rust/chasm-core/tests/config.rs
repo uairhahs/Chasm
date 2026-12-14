@@ -172,3 +172,30 @@ fn laptop_uses_the_mouse_not_touch() {
     assert!(c.enable_mouse);
     assert!(!c.enable_touch);
 }
+
+mod resolution {
+    use chasm_core::config::{self, Resolution};
+
+    fn res(line: &str) -> Option<Resolution> {
+        config::parse(line, &mut |_| None).resolution
+    }
+
+    #[test]
+    fn width_and_height() {
+        assert_eq!(
+            res("resolution 1920 1080"),
+            Some(Resolution::Size(1920, 1080))
+        );
+    }
+
+    #[test]
+    fn a_single_number_is_a_gop_mode() {
+        assert_eq!(res("resolution 3"), Some(Resolution::Mode(3)));
+    }
+
+    #[test]
+    fn max_and_unset() {
+        assert_eq!(res("resolution max"), Some(Resolution::Max));
+        assert_eq!(res(""), None);
+    }
+}

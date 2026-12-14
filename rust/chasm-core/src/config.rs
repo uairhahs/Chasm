@@ -26,6 +26,8 @@ pub struct Config {
     /// `default_selection` entries in priority order; `+` is the last-booted entry.
     pub default_selection: Vec<String>,
     pub enable_mouse: bool,
+    /// Screen mode; `None` means the largest, as in RefindPlus.
+    pub resolution: Option<Resolution>,
     /// Read absolute pointers (touchscreens); turns `enable_mouse` off.
     pub enable_touch: bool,
     /// Pointer size in pixels; values under 16 are ignored, as in RefindPlus.
@@ -54,6 +56,29 @@ pub enum BannerScale {
     #[default]
     NoScale,
     FillScreen,
+}
+
+/// The `resolution` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    /// The mode with the largest width + height.
+    Max,
+    /// The mode with exactly this width and height.
+    Size(u32, u32),
+    /// GOP mode number.
+    Mode(u32),
+}
+
+fn resolution(tokens: &[String]) -> Option<Resolution> {
+    let first = tokens.get(1)?;
+    if first.eq_ignore_ascii_case("max") {
+        return Some(Resolution::Max);
+    }
+    let width = first.parse().ok()?;
+    match tokens.get(2).and_then(|h| h.parse().ok()) {
+        Some(height) => Some(Resolution::Size(width, height)),
+        None => Some(Resolution::Mode(width)),
+    }
 }
 
 /// Entries the tools row can show.
@@ -139,6 +164,7 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
             "selection_small" => config.selection_small = value,
             "enable_mouse" => config.enable_mouse = boolean(&tokens),
             "enable_touch" => config.enable_touch = boolean(&tokens),
+            "resolution" => config.resolution = resolution(&tokens),
             "use_nvram" => config.use_nvram = boolean(&tokens),
             "decline_help_text" => config.decline_help_text = boolean(&tokens),
             "mouse_size" => {

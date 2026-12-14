@@ -37,9 +37,10 @@ fn preview_laptop() {
     let scratch = Scratch::new("preview");
     // chasm runs as \EFI\BOOT\BOOTX64.EFI, so the theme goes next to it for the
     // relative paths and under \EFI\refind for the absolute icon paths.
-    let mut esp = Esp::new()
-        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", format!("{config}\ntimeout 0\n"));
+    let mut esp = Esp::new().copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm")).file(
+        "EFI/BOOT/config.conf",
+        format!("{config}\ntimeout 0\nresolution 3200 2000\n"),
+    );
     esp = add_tree(esp, &theme, "EFI/BOOT/themes/rectilinear");
     esp = add_tree(esp, &theme, "EFI/refind/themes/rectilinear");
     esp = esp.copy(

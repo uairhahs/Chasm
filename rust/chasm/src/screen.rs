@@ -2,7 +2,9 @@
 
 use alloc::vec::Vec;
 
+use chasm_core::config::Resolution;
 use chasm_core::render::Image;
+use chasm_core::screen::pick_mode;
 use uefi::boot::{self, ScopedProtocol};
 use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, GraphicsOutput};
 
@@ -15,9 +17,24 @@ pub struct Screen {
 impl Screen {
     /// The first graphics output, opened exclusively (this detaches the
     /// firmware's text console from it; serial output is unaffected).
-    pub fn open() -> Option<Self> {
+    pub fn open(resolution: Option<Resolution>) -> Option<Self> {
         let handle = boot::get_handle_for_protocol::<GraphicsOutput>().ok()?;
-        let gop = boot::open_protocol_exclusive::<GraphicsOutput>(handle).ok()?;
+        let mut gop = boot::open_protocol_exclusive::<GraphicsOutput>(handle).ok()?;
+        // The crate's mode list skips modes whose query fails, so a mode
+        // number in `resolution` counts working modes only.
+        let modes: Vec<_> = gop.modes().collect();
+        let sizes: Vec<Option<(u32, u32)>> = modes
+            .iter()
+            .map(|m| {
+                let (w, h) = m.info().resolution();
+                Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?))
+            })
+            .collect();
+        if let Some(mode) = pick_mode(&sizes, resolution).map(|i| &modes[i])
+            && mode.info().resolution() != gop.current_mode_info().resolution()
+        {
+            let _ = gop.set_mode(mode);
+        }
         Some(Self {
             gop,
             pixels: Vec::new(),

@@ -71,7 +71,7 @@ fn run() -> Result<(), String> {
     };
     let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
 
-    let mut display = screen::Screen::open();
+    let mut display = screen::Screen::open(config.resolution);
     let size = display.as_ref().map_or((1024, 768), screen::Screen::size);
     let screen = (
         i32::try_from(size.0).unwrap_or(1024),
