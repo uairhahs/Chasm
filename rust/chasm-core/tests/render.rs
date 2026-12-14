@@ -1,0 +1,155 @@
+//! Seam: rendering. Layout + theme + menu state in, an RGBA framebuffer out.
+//! Checked at sample pixels whose colours follow from the inputs by hand.
+
+use chasm_core::layout::layout;
+use chasm_core::menu::Item;
+use chasm_core::render::{Image, Scene, Theme, render};
+
+const BG: [u8; 3] = [21, 18, 23]; // the laptop's screen_rgb
+
+fn theme() -> Theme {
+    Theme {
+        screen_rgb: BG,
+        ..Theme::default()
+    }
+}
+
+fn scene() -> Scene<'static> {
+    Scene {
+        titles: &[],
+        icons: &[],
+        tool_icons: &[],
+        selected: Item::Entry(0),
+        countdown: None,
+    }
+}
+
+fn draw(theme: &Theme, scene: &Scene, size: (u32, u32)) -> Image {
+    let mut fb = Image::solid(size.0, size.1, [0, 0, 0, 255]);
+    let l = layout(
+        (i32::try_from(size.0).unwrap(), i32::try_from(size.1).unwrap()),
+        scene.titles.len(),
+        scene.tool_icons.len(),
+        None,
+    );
+    render(&mut fb, &l, theme, scene);
+    fb
+}
+
+#[test]
+fn without_a_banner_the_screen_is_screen_rgb() {
+    let fb = draw(&theme(), &scene(), (64, 32));
+    assert_eq!(fb.pixel(0, 0), [21, 18, 23, 255]);
+    assert_eq!(fb.pixel(63, 31), [21, 18, 23, 255]);
+}
+
+#[test]
+fn a_fillscreen_banner_is_stretched_over_the_whole_screen() {
+    // 2x1 banner, red | blue, stretched to 64x32: left half red, right half blue.
+    let mut banner = Image::solid(2, 1, [255, 0, 0, 255]);
+    banner.set_pixel(1, 0, [0, 0, 255, 255]);
+    let t = Theme {
+        banner: Some(banner),
+        banner_fill: true,
+        ..theme()
+    };
+    let fb = draw(&t, &scene(), (64, 32));
+    assert_eq!(fb.pixel(2, 16), [255, 0, 0, 255]);
+    assert_eq!(fb.pixel(61, 16), [0, 0, 255, 255]);
+}
+
+// At 1920x1080 with two entries: tiles are 144 px at y 468, x 812 and 964;
+// icons are 128 px, 8 px in from the tile edge.
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const RED: [u8; 4] = [255, 0, 0, 255];
+
+fn two_entries(icons: &[Option<Image>]) -> Scene<'_> {
+    Scene {
+        titles: &["A", "B"],
+        icons,
+        ..scene()
+    }
+}
+
+#[test]
+fn entry_icons_are_scaled_to_icon_size_and_centred_in_their_tiles() {
+    let icons = [Some(Image::solid(256, 256, GREEN)), None];
+    let fb = draw(&theme(), &two_entries(&icons), (1920, 1080));
+    assert_eq!(fb.pixel(820, 476), GREEN, "icon's top-left pixel");
+    assert_eq!(fb.pixel(947, 603), GREEN, "icon's bottom-right pixel");
+    assert_eq!(
+        fb.pixel(819, 476),
+        [21, 18, 23, 255],
+        "just left of the icon"
+    );
+}
+
+#[test]
+fn icon_transparency_shows_the_background() {
+    let icons = [Some(Image::solid(128, 128, [255, 255, 255, 0])), None];
+    let fb = draw(&theme(), &two_entries(&icons), (1920, 1080));
+    assert_eq!(fb.pixel(880, 540), [21, 18, 23, 255]);
+}
+
+#[test]
+fn the_selection_image_fills_the_selected_tile_only() {
+    let t = Theme {
+        selection_big: Some(Image::solid(16, 16, RED)),
+        ..theme()
+    };
+    let icons = [None, None];
+    let s = Scene {
+        selected: Item::Entry(1),
+        ..two_entries(&icons)
+    };
+    let fb = draw(&t, &s, (1920, 1080));
+    assert_eq!(fb.pixel(964, 468), RED, "selected tile corner");
+    assert_eq!(fb.pixel(1107, 611), RED, "selected tile far corner");
+    assert_eq!(fb.pixel(812, 468), [21, 18, 23, 255], "other tile");
+}
+
+#[test]
+fn decodes_the_theme_font_strip() {
+    let font = Image::decode_png(include_bytes!("fixtures/space-mono-56.png")).unwrap();
+    assert_eq!((font.width(), font.height()), (3072, 56));
+    // Cell 0 is the space: no ink anywhere in its 32 columns.
+    assert!((0..32).all(|x| (0..56).all(|y| font.pixel(x, y)[3] == 0)));
+}
+
+#[test]
+fn decodes_an_rgba_icon() {
+    let icon = Image::decode_png(include_bytes!("fixtures/os_cachy_previous.png")).unwrap();
+    assert_eq!((icon.width(), icon.height()), (384, 384));
+    assert_eq!(icon.pixel(0, 0)[3], 0, "transparent corner");
+}
+
+#[test]
+fn rejects_data_that_is_not_a_png() {
+    assert_eq!(Image::decode_png(b"not a png"), None);
+}
+
+/// A 96-cell font strip, cells 2 px wide and 1 px high, where only 'A'
+/// (cell 33) has ink, in its left pixel.
+fn tiny_font() -> Image {
+    let mut strip = Image::solid(192, 1, [0, 0, 0, 0]);
+    strip.set_pixel(66, 0, [0, 0, 0, 255]);
+    strip
+}
+
+#[test]
+fn the_selected_title_is_centred_on_the_text_line_in_light_ink_on_a_dark_screen() {
+    // Text line at y 628 (no tools); "A" is 2 px wide, so it starts at x 959.
+    let t = Theme {
+        font: Some(tiny_font()),
+        ..theme()
+    };
+    let icons = [None, None];
+    let s = Scene {
+        titles: &["Z", "A"],
+        selected: Item::Entry(1),
+        ..two_entries(&icons)
+    };
+    let fb = draw(&t, &s, (1920, 1080));
+    assert_eq!(fb.pixel(959, 628), [255, 255, 255, 255]);
+    assert_eq!(fb.pixel(960, 628), [21, 18, 23, 255]);
+}

@@ -22,6 +22,8 @@ pub struct Layout {
     pub big_icon: u32,
     pub small_icon: u32,
     pub pointer: u32,
+    /// Top of the text line (selected title, countdown).
+    pub text_y: i32,
 }
 
 impl Layout {
@@ -58,6 +60,11 @@ pub fn layout(screen: (i32, i32), entries: usize, tools: usize, mouse_size: Opti
         big_icon,
         small_icon,
         pointer: scale(mouse_size.unwrap_or(POINTER)),
+        text_y: if tools == 0 {
+            row1_y
+        } else {
+            row1_y + small_tile + TILE_YSPACING
+        },
     }
 }
 

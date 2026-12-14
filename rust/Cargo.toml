@@ -13,3 +13,5 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+# Pixel and geometry code reads best with x, y, w, h, r, g, b, a.
+many_single_char_names = "allow"

@@ -69,7 +69,8 @@ the code under test.
 - [x] Config parsing seam: tokenizer, includes, stanzas, every setting laptop uses (14 tests)
 - [x] Menu + countdown seam: countdown, idle pointer reports, mouse and touch, keys, default entry (18 tests)
 - [x] Layout seam: HiDPI icon scaling, centred rows, click targets (4 tests)
-- [ ] Rendering seam: PNG (zune-png, no_std), fill-scaled banner, icons with alpha, selection, font strip
+- [x] Rendering seam, first part: PNG decoding (zune-png, no_std, real theme files), fill-scaled banner, icons with alpha, selection images, selected title from the font strip (9 tests, plus the text line in layout)
+- [ ] Rendering, still to do: tool icons test, countdown text, pointer, and scaling images once per screen size instead of every frame (the 3200x2000 banner would otherwise be rescaled on every redraw)
 - [ ] UEFI binary and VM end-to-end seam
 
 ## RefindPlus behaviour found while porting

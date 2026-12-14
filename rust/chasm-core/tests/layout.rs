@@ -46,3 +46,10 @@ fn targets_are_the_tiles_tagged_with_their_items() {
     assert_eq!(items, [Item::Entry(0), Item::Entry(1), Item::Tool(0)]);
     assert_eq!(l.targets()[1].0, l.entries[1]);
 }
+
+#[test]
+fn the_text_line_sits_below_the_tools_row_or_in_its_place() {
+    // Row 1 is at 468 + 144 + 16 = 628; small tiles are 64.
+    assert_eq!(layout((1920, 1080), 2, 0, None).text_y, 628);
+    assert_eq!(layout((1920, 1080), 2, 3, None).text_y, 628 + 64 + 16);
+}

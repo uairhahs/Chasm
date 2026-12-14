@@ -1,0 +1,275 @@
+//! Drawing the menu into an RGBA framebuffer.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::layout::Layout;
+use crate::menu::Item;
+
+/// An RGBA image, 8 bits per channel, straight (not premultiplied) alpha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    width: u32,
+    height: u32,
+    pixels: Vec<[u8; 4]>,
+}
+
+impl Image {
+    /// An image filled with one colour.
+    #[must_use]
+    pub fn solid(width: u32, height: u32, rgba: [u8; 4]) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![rgba; (width * height) as usize],
+        }
+    }
+
+    /// Decode a PNG of any colour type into RGBA; `None` if it is not a valid PNG.
+    #[must_use]
+    pub fn decode_png(bytes: &[u8]) -> Option<Self> {
+        use zune_core::bytestream::ZCursor;
+        use zune_core::options::DecoderOptions;
+        let options = DecoderOptions::default()
+            .png_set_strip_to_8bit(true)
+            .png_set_add_alpha_channel(true);
+        let mut decoder = zune_png::PngDecoder::new_with_options(ZCursor::new(bytes), options);
+        let raw = decoder.decode_raw().ok()?;
+        let (w, h) = decoder.dimensions()?;
+        let channels = decoder.colorspace()?.num_components();
+        let pixels: Vec<[u8; 4]> = raw
+            .chunks_exact(channels)
+            .map(|p| match *p {
+                [g] => [g, g, g, 255],
+                [g, a] => [g, g, g, a],
+                [r, g, b] => [r, g, b, 255],
+                [r, g, b, a] => [r, g, b, a],
+                _ => [0; 4],
+            })
+            .collect();
+        let (width, height) = (u32::try_from(w).ok()?, u32::try_from(h).ok()?);
+        (pixels.len() == w * h).then_some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The pixel at (`x`, `y`).
+    ///
+    /// # Panics
+    /// If (`x`, `y`) is outside the image.
+    #[must_use]
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        assert!(x < self.width && y < self.height, "pixel out of bounds");
+        self.pixels[(y * self.width + x) as usize]
+    }
+
+    /// Set the pixel at (`x`, `y`); outside the image does nothing.
+    pub fn set_pixel(&mut self, x: u32, y: u32, rgba: [u8; 4]) {
+        if x < self.width && y < self.height {
+            self.pixels[(y * self.width + x) as usize] = rgba;
+        }
+    }
+
+    /// Pixels row by row, top to bottom.
+    #[must_use]
+    pub fn pixels(&self) -> &[[u8; 4]] {
+        &self.pixels
+    }
+
+    /// This image resized to `width` x `height` with bilinear filtering.
+    #[must_use]
+    pub fn scaled(&self, width: u32, height: u32) -> Self {
+        if (width, height) == (self.width, self.height) || self.width == 0 || self.height == 0 {
+            return self.clone();
+        }
+        let mut out = Self::solid(width, height, [0; 4]);
+        // Source coordinate of each destination pixel centre, in 1/256ths.
+        let src = |d: u32, dn: u32, sn: u32| -> (u32, u32, u32) {
+            let pos = ((2 * i64::from(d) + 1) * i64::from(sn) * 256 / (2 * i64::from(dn)) - 128)
+                .clamp(0, i64::from(sn - 1) * 256);
+            let pos = u32::try_from(pos).unwrap_or(0);
+            let i = pos / 256;
+            (i, (i + 1).min(sn - 1), pos % 256)
+        };
+        for y in 0..height {
+            let (y0, y1, fy) = src(y, height, self.height);
+            for x in 0..width {
+                let (x0, x1, fx) = src(x, width, self.width);
+                let mix = |a: [u8; 4], b: [u8; 4], f: u32| -> [u8; 4] {
+                    core::array::from_fn(|c| {
+                        let v = (u32::from(a[c]) * (256 - f) + u32::from(b[c]) * f) / 256;
+                        u8::try_from(v).unwrap_or(u8::MAX)
+                    })
+                };
+                let top = mix(self.pixel(x0, y0), self.pixel(x1, y0), fx);
+                let bottom = mix(self.pixel(x0, y1), self.pixel(x1, y1), fx);
+                out.set_pixel(x, y, mix(top, bottom, fy));
+            }
+        }
+        out
+    }
+
+    /// Draw `src` with its top-left corner at (`x`, `y`), blending by its alpha.
+    pub fn draw(&mut self, src: &Self, x: i32, y: i32) {
+        for sy in 0..src.height {
+            for sx in 0..src.width {
+                self.blend(x + to_i32(sx), y + to_i32(sy), src.pixel(sx, sy));
+            }
+        }
+    }
+
+    /// Blend one straight-alpha pixel over (`x`, `y`); outside the image does nothing.
+    fn blend(&mut self, x: i32, y: i32, s: [u8; 4]) {
+        let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
+            return;
+        };
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let d = self.pixel(x, y);
+        let a = u32::from(s[3]);
+        let blended = core::array::from_fn(|c| {
+            if c == 3 {
+                255
+            } else {
+                let v = (u32::from(s[c]) * a + u32::from(d[c]) * (255 - a) + 127) / 255;
+                u8::try_from(v).unwrap_or(u8::MAX)
+            }
+        });
+        self.pixels[(y * self.width + x) as usize] = blended;
+    }
+}
+
+/// How the menu looks.
+#[derive(Debug, Clone, Default)]
+pub struct Theme {
+    /// Background colour.
+    pub screen_rgb: [u8; 3],
+    /// Background image.
+    pub banner: Option<Image>,
+    /// Stretch the banner over the whole screen (`banner_scale fillscreen`).
+    pub banner_fill: bool,
+    /// Drawn behind the selected entry, stretched to its tile.
+    pub selection_big: Option<Image>,
+    /// Drawn behind the selected tool, stretched to its tile.
+    pub selection_small: Option<Image>,
+    /// Font strip: 96 equal cells for ASCII 32..=126 plus one for anything else.
+    /// Only its alpha is used, as ink coverage.
+    pub font: Option<Image>,
+}
+
+const FONT_CELLS: u32 = 96;
+
+/// Draw `text` with the font strip `font`, centred on `centre_x`, top at `y`,
+/// in `ink`.
+fn draw_text(fb: &mut Image, font: &Image, text: &str, centre_x: i32, y: i32, ink: [u8; 3]) {
+    let cell = font.width / FONT_CELLS;
+    let chars = u32::try_from(text.chars().count()).unwrap_or(0);
+    let mut x = centre_x - to_i32(chars * cell) / 2;
+    for c in text.chars() {
+        let index = match u32::from(c) {
+            n @ 32..=126 => n - 32,
+            _ => FONT_CELLS - 1,
+        };
+        for gy in 0..font.height {
+            for gx in 0..cell {
+                let a = font.pixel(index * cell + gx, gy)[3];
+                if a > 0 {
+                    fb.blend(x + to_i32(gx), y + to_i32(gy), [ink[0], ink[1], ink[2], a]);
+                }
+            }
+        }
+        x += to_i32(cell);
+    }
+}
+
+/// Light ink on a dark background, dark ink on a light one.
+fn ink_for([r, g, b]: [u8; 3]) -> [u8; 3] {
+    let luma = (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000;
+    if luma < 128 { [255; 3] } else { [0; 3] }
+}
+
+/// What the menu shows right now.
+#[derive(Debug, Clone, Copy)]
+pub struct Scene<'a> {
+    pub titles: &'a [&'a str],
+    pub icons: &'a [Option<Image>],
+    pub tool_icons: &'a [Option<Image>],
+    pub selected: Item,
+    pub countdown: Option<u32>,
+}
+
+/// Paint the whole menu into `fb`.
+pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
+    let [r, g, b] = theme.screen_rgb;
+    fb.pixels.fill([r, g, b, 255]);
+    if let Some(banner) = &theme.banner {
+        if theme.banner_fill {
+            fb.draw(&banner.scaled(fb.width, fb.height), 0, 0);
+        } else {
+            let x = (to_i32(fb.width) - to_i32(banner.width)) / 2;
+            let y = (to_i32(fb.height) - to_i32(banner.height)) / 2;
+            fb.draw(banner, x, y);
+        }
+    }
+    let rows = [
+        (
+            &layout.entries,
+            scene.icons,
+            layout.big_icon,
+            &theme.selection_big,
+            true,
+        ),
+        (
+            &layout.tools,
+            scene.tool_icons,
+            layout.small_icon,
+            &theme.selection_small,
+            false,
+        ),
+    ];
+    for (tiles, icons, size, selection, entries) in rows {
+        for (i, tile) in tiles.iter().enumerate() {
+            let item = if entries {
+                Item::Entry(i)
+            } else {
+                Item::Tool(i)
+            };
+            if item == scene.selected
+                && let Some(sel) = selection
+            {
+                let (w, h) = (
+                    u32::try_from(tile.w).unwrap_or(0),
+                    u32::try_from(tile.h).unwrap_or(0),
+                );
+                fb.draw(&sel.scaled(w, h), tile.x, tile.y);
+            }
+            if let Some(Some(icon)) = icons.get(i) {
+                let inset = (tile.w - to_i32(size)) / 2;
+                fb.draw(&icon.scaled(size, size), tile.x + inset, tile.y + inset);
+            }
+        }
+    }
+    if let (Some(font), Item::Entry(i)) = (&theme.font, scene.selected)
+        && let Some(title) = scene.titles.get(i)
+    {
+        let ink = ink_for(theme.screen_rgb);
+        draw_text(fb, font, title, to_i32(fb.width) / 2, layout.text_y, ink);
+    }
+}
+
+fn to_i32(n: u32) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
