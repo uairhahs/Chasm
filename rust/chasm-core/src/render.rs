@@ -371,7 +371,19 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
             } else {
                 Item::Tool(i)
             };
-            if tile.intersect(clip).is_none() || (scene.starting && item != scene.selected) {
+            if scene.starting && item != scene.selected {
+                continue;
+            }
+            // The start screen centres the chosen tile on its row.
+            let tile = &if scene.starting {
+                Rect {
+                    x: (to_i32(fb.width) - tile.w) / 2,
+                    ..*tile
+                }
+            } else {
+                *tile
+            };
+            if tile.intersect(clip).is_none() {
                 continue;
             }
             if item == scene.selected

@@ -453,3 +453,42 @@ mod poll {
         );
     }
 }
+
+/// Seam: merging every report a device had queued in one poll. Firmware
+/// mouse drivers can queue reports (the laptop's receivers add idle ones
+/// thousands of times a second), so chasm drains the queue each poll.
+mod coalesce {
+    use chasm_core::menu::{PointerReport, coalesce};
+
+    fn r(dx: i32, dy: i32, left: bool) -> PointerReport {
+        PointerReport { dx, dy, left }
+    }
+
+    #[test]
+    fn idle_reads_give_nothing() {
+        assert_eq!(coalesce(&[r(0, 0, false); 500], false), []);
+    }
+
+    #[test]
+    fn movement_is_summed() {
+        let reads = [r(3, 0, false), r(0, 0, false), r(4, -1, false)];
+        assert_eq!(coalesce(&reads, false), [r(7, -1, false)]);
+    }
+
+    #[test]
+    fn a_click_inside_one_poll_is_kept() {
+        let reads = [r(0, 0, true), r(0, 0, false)];
+        assert_eq!(coalesce(&reads, false), [r(0, 0, true), r(0, 0, false)]);
+    }
+
+    #[test]
+    fn movement_before_a_press_comes_first() {
+        let reads = [r(2, 0, false), r(0, 0, true), r(1, 0, true)];
+        assert_eq!(coalesce(&reads, false), [r(2, 0, false), r(1, 0, true)]);
+    }
+
+    #[test]
+    fn a_release_after_the_previous_poll_is_seen() {
+        assert_eq!(coalesce(&[r(0, 0, false)], true), [r(0, 0, false)]);
+    }
+}

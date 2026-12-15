@@ -165,7 +165,12 @@ fn the_chosen_entry_start_screen_stays_up_while_its_loader_runs() {
     let shot = vm.screenshot(&scratch).expect("screenshot");
     let ((ax, ay), (bx, by)) = icon_centres(&shot);
     assert_eq!(shot.pixel(ax, ay), BG, "Alpha's icon is gone");
-    assert_eq!(shot.pixel(bx, by), [0, 200, 0], "Bravo's icon stays");
+    assert_eq!(shot.pixel(bx, by), BG, "Bravo's icon has left its tile");
+    assert_eq!(
+        shot.pixel(shot.width / 2, by),
+        [0, 200, 0],
+        "Bravo's icon is centred"
+    );
 }
 
 #[test]

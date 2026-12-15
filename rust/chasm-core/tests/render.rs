@@ -470,7 +470,7 @@ mod starting {
     }
 
     #[test]
-    fn shows_only_the_chosen_icon_in_its_tile_and_starting_its_title() {
+    fn shows_only_the_chosen_icon_centred_and_starting_its_title() {
         let t = Theme {
             font: Some(tiny_font()),
             ..theme()
@@ -485,10 +485,13 @@ mod starting {
             [21, 18, 23, 255],
             "other entry's icon is gone"
         );
+        // Centred: the 144 px tile at x 888, its 128 px icon from 896 to 1023.
+        assert_eq!(fb.pixel(896, 540), GREEN, "chosen icon's left edge");
+        assert_eq!(fb.pixel(1023, 540), GREEN, "chosen icon's right edge");
         assert_eq!(
             fb.pixel(1030, 540),
-            GREEN,
-            "chosen entry's icon stays in its tile"
+            [21, 18, 23, 255],
+            "not in its own tile"
         );
         // "Starting A": 10 cells of 2 px from 960 - 10 = 950; 'A' is cell 9 at 968.
         assert_eq!(
@@ -520,4 +523,18 @@ mod starting {
             [full]
         );
     }
+}
+
+#[test]
+fn decodes_palette_transparency() {
+    // Palette PNG with a tRNS chunk, as the rectilinear selection images are:
+    // index 0 black and fully transparent, index 1 purple at alpha 56.
+    let image = Image::decode_png(include_bytes!("fixtures/palette-trns.png")).unwrap();
+    assert_eq!((image.width(), image.height()), (4, 2));
+    assert_eq!(image.pixel(0, 0)[3], 0, "transparent palette entry");
+    assert_eq!(
+        image.pixel(3, 1),
+        [196, 159, 246, 56],
+        "translucent palette entry"
+    );
 }

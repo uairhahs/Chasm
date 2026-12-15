@@ -170,3 +170,25 @@ fn the_last_booted_entry_is_the_default_next_time() {
         second.serial()
     );
 }
+
+#[test]
+fn starting_an_entry_leaves_a_log_of_what_the_hardware_did() {
+    let scratch = Scratch::new("diag-log");
+    let mut vm = Vm::boot(
+        &scratch,
+        &esp_with_mouse_driver(&format!("enable_mouse\n{TWO_ENTRIES}")),
+        with_mouse(),
+    );
+    assert!(
+        vm.wait_for(STARTED, Duration::from_secs(60)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    eprintln!("{log}");
+    assert!(log.contains("graphics outputs"), "{log}");
+    assert!(log.contains("blits") && log.contains("failed 0"), "{log}");
+    assert!(log.contains("mouse 0:") && log.contains("polls"), "{log}");
+}

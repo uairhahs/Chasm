@@ -141,6 +141,7 @@ fn run() -> Result<(), String> {
                 {
                     return Ok(());
                 }
+                write_log(&mut fs, &dir, &diagnostics(display.as_ref(), &mice, &touch));
                 // Feedback that the choice registered, and what stays on
                 // screen for the loader instead of the menu.
                 if let Some(display) = display.as_mut() {
@@ -160,16 +161,42 @@ fn run() -> Result<(), String> {
 /// Relative pointer devices (USB mice, touchpads in mouse mode).
 #[derive(Default)]
 struct Mice {
-    devices: Vec<ScopedProtocol<Pointer>>,
+    devices: Vec<Mouse>,
     motion: Motion,
     speed: u32,
 }
+
+struct Mouse {
+    device: ScopedProtocol<Pointer>,
+    /// Left button after the last poll.
+    held: bool,
+    stats: ReadStats,
+}
+
+/// How a device's reports arrived, for `chasm.log`.
+#[derive(Default)]
+struct ReadStats {
+    polls: u64,
+    reads: u64,
+    most_in_a_poll: usize,
+    polls_at_cap: u64,
+}
+
+/// Most reports read from one device in one poll. Firmware drivers may
+/// queue every report (an 8 kHz receiver queues 80 per 10 ms poll) or
+/// answer every read; this drains a queue without spinning forever.
+const MAX_READS: usize = 512;
 
 impl Mice {
     fn open(speed: u32) -> Self {
         let devices = real_devices::<Pointer>()
             .into_iter()
             .filter_map(|h| boot::open_protocol_exclusive::<Pointer>(h).ok())
+            .map(|device| Mouse {
+                device,
+                held: false,
+                stats: ReadStats::default(),
+            })
             .collect();
         Self {
             devices,
@@ -178,24 +205,78 @@ impl Mice {
         }
     }
 
-    /// One report per device that has one, as menu events.
+    /// Every report each device has queued, merged, as menu events.
     fn poll(&mut self, events: &mut Vec<Event>) {
-        for device in &mut self.devices {
-            let Ok(Some(state)) = device.read_state() else {
-                continue;
-            };
-            let mode = device.mode();
-            let (dx, dy) = self.motion.scale(
-                (state.relative_movement_x, state.relative_movement_y),
-                self.speed,
-                (mode.resolution_x, mode.resolution_y),
-            );
-            events.push(Event::Pointer(PointerReport {
-                dx,
-                dy,
-                left: bool::from(state.left_button),
-            }));
+        for mouse in &mut self.devices {
+            let mut reads = Vec::new();
+            while reads.len() < MAX_READS {
+                let Ok(Some(state)) = mouse.device.read_state() else {
+                    break;
+                };
+                reads.push(PointerReport {
+                    dx: state.relative_movement_x,
+                    dy: state.relative_movement_y,
+                    left: bool::from(state.left_button),
+                });
+            }
+            let stats = &mut mouse.stats;
+            stats.polls += 1;
+            stats.reads += reads.len() as u64;
+            stats.most_in_a_poll = stats.most_in_a_poll.max(reads.len());
+            stats.polls_at_cap += u64::from(reads.len() == MAX_READS);
+            let mode = mouse.device.mode();
+            let resolution = (mode.resolution_x, mode.resolution_y);
+            for report in menu::coalesce(&reads, mouse.held) {
+                mouse.held = report.left;
+                let (dx, dy) = self
+                    .motion
+                    .scale((report.dx, report.dy), self.speed, resolution);
+                events.push(Event::Pointer(PointerReport {
+                    dx,
+                    dy,
+                    left: report.left,
+                }));
+            }
         }
+    }
+}
+
+/// What real hardware did this run, written to `chasm.log` next to
+/// chasm before an entry starts (the firmware gives no other way to see it).
+fn diagnostics(display: Option<&screen::Screen>, mice: &Mice, touch: &Touch) -> String {
+    use core::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "chasm {}", env!("CARGO_PKG_VERSION"));
+    match display {
+        Some(d) => {
+            let (w, h) = d.size();
+            let last = d
+                .last_error
+                .map_or_else(String::new, |e| format!(" (last: {e:?})"));
+            let _ = writeln!(
+                out,
+                "screen {w}x{h}, {} graphics outputs, {} modes on the one used",
+                d.outputs, d.modes
+            );
+            let _ = writeln!(out, "blits {}, failed {}{last}", d.blits, d.failed);
+        }
+        None => out.push_str("no graphics output\n"),
+    }
+    for (i, mouse) in mice.devices.iter().enumerate() {
+        let s = &mouse.stats;
+        let _ = writeln!(
+            out,
+            "mouse {i}: {} polls, {} reports, at most {} in a poll, {} polls at the {MAX_READS} cap",
+            s.polls, s.reads, s.most_in_a_poll, s.polls_at_cap
+        );
+    }
+    let _ = writeln!(out, "touch devices: {}", touch.devices.len());
+    out
+}
+
+fn write_log(fs: &mut FileSystem, dir: &str, text: &str) {
+    if let Ok(path) = CString16::try_from(join(dir, "chasm.log").as_str()) {
+        let _ = fs.write(path.as_ref(), text.as_bytes());
     }
 }
 

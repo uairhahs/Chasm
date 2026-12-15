@@ -10,6 +10,14 @@ use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, GraphicsOutput};
 
 pub struct Screen {
     gop: ScopedProtocol<GraphicsOutput>,
+    /// Graphics outputs the firmware has (chasm draws on the first).
+    pub outputs: usize,
+    /// Modes the one used offers.
+    pub modes: usize,
+    /// Blits sent, and how many the firmware refused.
+    pub blits: u64,
+    pub failed: u64,
+    pub last_error: Option<uefi::Status>,
     /// Reused for every blit so a redraw does not allocate.
     pixels: Vec<BltPixel>,
 }
@@ -18,6 +26,10 @@ impl Screen {
     /// The first graphics output, opened exclusively (this detaches the
     /// firmware's text console from it; serial output is unaffected).
     pub fn open(resolution: Option<Resolution>) -> Option<Self> {
+        let outputs = boot::locate_handle_buffer(boot::SearchType::ByProtocol(
+            &<GraphicsOutput as uefi::Identify>::GUID,
+        ))
+        .map_or(0, |handles| handles.len());
         let handle = boot::get_handle_for_protocol::<GraphicsOutput>().ok()?;
         let mut gop = boot::open_protocol_exclusive::<GraphicsOutput>(handle).ok()?;
         // The crate's mode list skips modes whose query fails, so a mode
@@ -37,6 +49,11 @@ impl Screen {
         }
         Some(Self {
             gop,
+            outputs,
+            modes: modes.len(),
+            blits: 0,
+            failed: 0,
+            last_error: None,
             pixels: Vec::new(),
         })
     }
@@ -61,11 +78,16 @@ impl Screen {
                 .map(|&[r, g, b, _]| BltPixel::new(r, g, b)),
         );
         let dims = (frame.width() as usize, frame.height() as usize);
-        let _ = self.gop.blt(BltOp::BufferToVideo {
+        let sent = self.gop.blt(BltOp::BufferToVideo {
             buffer: &self.pixels,
             src: BltRegion::Full,
             dest: (x, y),
             dims,
         });
+        self.blits += 1;
+        if let Err(e) = sent {
+            self.failed += 1;
+            self.last_error = Some(e.status());
+        }
     }
 }

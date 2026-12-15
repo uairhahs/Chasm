@@ -321,6 +321,41 @@ fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
     !needle.is_empty() && haystack.to_lowercase().contains(&needle)
 }
 
+/// Merge the reports one device gave in one poll (`reads`, oldest first;
+/// `held` is the button state after the previous poll). Movement is summed;
+/// each button change starts a new report, so a click inside one poll is
+/// kept and movement before a press is applied before it. Reads with no
+/// movement and no change give nothing.
+#[must_use]
+pub fn coalesce(reads: &[PointerReport], held: bool) -> Vec<PointerReport> {
+    let mut out = Vec::new();
+    let mut current = PointerReport {
+        dx: 0,
+        dy: 0,
+        left: held,
+    };
+    let mut changed = false;
+    for read in reads {
+        if read.left != current.left {
+            if current.dx != 0 || current.dy != 0 || changed {
+                out.push(current);
+            }
+            current = PointerReport {
+                dx: 0,
+                dy: 0,
+                left: read.left,
+            };
+            changed = true;
+        }
+        current.dx = current.dx.saturating_add(read.dx);
+        current.dy = current.dy.saturating_add(read.dy);
+    }
+    if current.dx != 0 || current.dy != 0 || changed {
+        out.push(current);
+    }
+    out
+}
+
 /// Turns relative pointer counts into screen pixels.
 #[derive(Debug, Default, Clone)]
 pub struct Motion {
