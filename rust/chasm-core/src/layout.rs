@@ -68,6 +68,92 @@ pub fn layout(screen: (i32, i32), entries: usize, tools: usize, mouse_size: Opti
     }
 }
 
+/// Where a submenu screen's parts go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubLayout {
+    /// The window, filled with the background colour.
+    pub window: Rect,
+    /// The entry's icon, left of the rows.
+    pub icon: Rect,
+    /// Top-left of the title text.
+    pub title: (i32, i32),
+    /// One row per item, a text line high.
+    pub rows: Vec<Rect>,
+    /// Top of the first of the two hint lines, centred on the screen.
+    pub hints_y: i32,
+}
+
+/// RefindPlus `TITLEICON_SPACING`.
+const TITLEICON_SPACING: i32 = 16;
+
+/// Lay out a submenu screen (RefindPlus `ComputeSubScreenWindowSize` and
+/// `GraphicsMenuStyle`) on a `screen`, with font cells of `cell` (width,
+/// height) pixels, a title `title_chars` long, rows of `row_chars`
+/// characters and an icon `icon` pixels square (0 for none).
+#[must_use]
+pub fn submenu(
+    screen: (i32, i32),
+    cell: (u32, u32),
+    title_chars: usize,
+    row_chars: &[usize],
+    icon: u32,
+) -> SubLayout {
+    let (cw, ch) = (to_i32(cell.0), to_i32(cell.1));
+    let line = ch + 4;
+    let icon = to_i32(icon);
+    let chars = row_chars.iter().copied().max().unwrap_or(0).max(20);
+    let line_width = (to_i32(chars) + 2) * cw;
+    let mut width = line_width
+        + if icon > 0 {
+            icon + TITLEICON_SPACING * 2 + cw
+        } else {
+            cw
+        };
+    let title_width = to_i32(title_chars) * cw;
+    if width < title_width {
+        width = title_width + 2 * cw;
+    }
+    let width = width.min(screen.0);
+    let x = (screen.0 - width) / 2;
+    let hint_top = screen.1 - ch * 3;
+    let mut height = (5 + to_i32(row_chars.len())) * line;
+    if icon > 0 {
+        height = height.max(icon + line * 4);
+    }
+    let height = height.min(hint_top - ch * 2);
+    let y = (screen.1 - height) / 2;
+    let rows_x = x + if icon > 0 {
+        icon + TITLEICON_SPACING * 2
+    } else {
+        0
+    };
+    let rows_y = y + line * 3;
+    SubLayout {
+        window: Rect {
+            x,
+            y,
+            w: width,
+            h: height,
+        },
+        icon: Rect {
+            x: x + TITLEICON_SPACING,
+            y: y + line * 2,
+            w: icon,
+            h: icon,
+        },
+        title: (x + cw, y + 2),
+        rows: (0..row_chars.len())
+            .map(|i| Rect {
+                x: rows_x,
+                y: rows_y + line * to_i32(i),
+                w: line_width,
+                h: line,
+            })
+            .collect(),
+        hints_y: hint_top,
+    }
+}
+
 /// `count` square tiles of `tile` pixels, centred across `width`, at `y`.
 fn row(width: i32, y: i32, tile: i32, count: usize) -> Vec<Rect> {
     let step = tile + TILE_XSPACING;

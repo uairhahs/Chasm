@@ -347,6 +347,101 @@ pub struct Scene<'a> {
     pub starting: bool,
     /// A screenshot was just saved: show the camera icon in the corner.
     pub notice: bool,
+    /// An open submenu, drawn instead of the menu's tiles and text.
+    pub submenu: Option<Submenu<'a>>,
+}
+
+/// A submenu screen's content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Submenu<'a> {
+    /// "Boot Options for <entry>".
+    pub title: &'a str,
+    pub rows: &'a [&'a str],
+    pub selected: usize,
+    /// The entry's icon.
+    pub icon: Option<&'a Image>,
+    /// Show the key hints under the window (not with `hideui hints`).
+    pub hints: bool,
+}
+
+/// RefindPlus `SUBSCREEN_HINT1` and `SUBSCREEN_HINT2_NO_EDITOR` (Chasm has
+/// no options editor).
+const SUB_HINTS: [&str; 2] = [
+    "Use arrow keys to move selection and press 'Enter' to run selected item",
+    "Press 'Esc' to return to the main screen",
+];
+
+/// Where `sub` goes on a screen of `size` with `theme`'s font, or `None`
+/// without a font (nothing to draw rows with).
+#[must_use]
+pub fn submenu_layout(
+    size: (u32, u32),
+    layout: &Layout,
+    theme: &Theme,
+    sub: &Submenu,
+) -> Option<crate::layout::SubLayout> {
+    let font = theme.font.as_ref()?;
+    let cell = (font.width / FONT_CELLS, font.height);
+    let rows: Vec<usize> = sub.rows.iter().map(|r| r.chars().count()).collect();
+    let icon = if sub.icon.is_some() {
+        layout.big_icon
+    } else {
+        0
+    };
+    Some(crate::layout::submenu(
+        (to_i32(size.0), to_i32(size.1)),
+        cell,
+        sub.title.chars().count(),
+        &rows,
+        icon,
+    ))
+}
+
+/// Draw the open submenu inside `clip`.
+fn render_submenu(fb: &mut Image, layout: &Layout, theme: &Theme, sub: &Submenu, clip: Rect) {
+    let Some(font) = &theme.font else {
+        return;
+    };
+    let Some(l) = submenu_layout((fb.width, fb.height), layout, theme, sub) else {
+        return;
+    };
+    let [r, g, b] = theme.screen_rgb;
+    if let Some(window) = l.window.intersect(clip) {
+        fb.fill(window, [r, g, b, 255]);
+    }
+    let ink = ink_for(theme.screen_rgb);
+    let cell = font.width / FONT_CELLS;
+    let left = |x: i32, text: &str| {
+        x + to_i32(u32::try_from(text.chars().count()).unwrap_or(0) * cell) / 2
+    };
+    draw_text(
+        fb,
+        font,
+        sub.title,
+        (left(l.title.0, sub.title), l.title.1),
+        ink,
+        clip,
+    );
+    if let Some(icon) = sub.icon {
+        let wh = (l.icon.w.unsigned_abs(), l.icon.h.unsigned_abs());
+        fb.draw_fit_in(icon, l.icon.x, l.icon.y, wh, clip);
+    }
+    for (i, (row, text)) in l.rows.iter().zip(sub.rows).enumerate() {
+        let selected = i == sub.selected;
+        if selected && let Some(bar) = row.intersect(clip) {
+            fb.fill(bar, [255, 255, 255, 255]);
+        }
+        let ink = if selected { [0; 3] } else { ink };
+        let x = left(row.x + to_i32(cell), text);
+        draw_text(fb, font, text, (x, row.y + 2), ink, clip);
+    }
+    if sub.hints {
+        let centre = to_i32(fb.width) / 2;
+        for (i, hint) in SUB_HINTS.iter().enumerate() {
+            let y = l.hints_y + line_height(font) * i32::try_from(i).unwrap_or(0);
+            draw_text(fb, font, hint, (centre, y), ink, clip);
+        }
+    }
 }
 
 /// Paint the whole menu into `fb`.
@@ -372,6 +467,21 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
             let y = (to_i32(fb.height) - to_i32(banner.height)) / 2;
             fb.draw_in(banner, x, y, clip);
         }
+    }
+    if let Some(sub) = &scene.submenu {
+        render_submenu(fb, layout, theme, sub, clip);
+        if scene.notice {
+            draw_camera(
+                fb,
+                notice_area(fb.width, layout),
+                ink_for(theme.screen_rgb),
+                clip,
+            );
+        }
+        if let (Some(pointer), Some((x, y))) = (&theme.pointer, scene.pointer) {
+            fb.draw_fit_in(pointer, x, y, (layout.pointer, layout.pointer), clip);
+        }
+        return;
     }
     let rows = [
         (
@@ -485,6 +595,7 @@ fn title<'a>(scene: &Scene<'a>) -> Option<&'a str> {
     match scene.selected {
         Item::Entry(i) => scene.titles.get(i).copied(),
         Item::Tool(i) => scene.tool_titles.get(i).copied(),
+        Item::Sub(..) => None,
     }
 }
 
@@ -506,6 +617,32 @@ pub fn changed_areas(
     before: &Scene,
     after: &Scene,
 ) -> Vec<Rect> {
+    let full = || {
+        alloc::vec![Rect {
+            x: 0,
+            y: 0,
+            w: to_i32(width),
+            h: to_i32(height),
+        }]
+    };
+    match (&before.submenu, &after.submenu) {
+        (None, None) => {}
+        (Some(a), Some(b)) if a.title == b.title && a.rows == b.rows => {
+            let mut areas = Vec::new();
+            if a.selected != b.selected
+                && let Some(l) = submenu_layout((width, height), layout, theme, b)
+            {
+                areas.extend(l.rows.get(a.selected).copied());
+                areas.extend(l.rows.get(b.selected).copied());
+            }
+            if before.notice != after.notice {
+                areas.push(notice_area(width, layout));
+            }
+            areas.extend(pointer_areas(layout, before, after));
+            return areas;
+        }
+        _ => return full(),
+    }
     if before.starting != after.starting {
         return alloc::vec![Rect {
             x: 0,
@@ -517,6 +654,7 @@ pub fn changed_areas(
     let tile = |item: Item| match item {
         Item::Entry(i) => layout.entries.get(i).copied(),
         Item::Tool(i) => layout.tools.get(i).copied(),
+        Item::Sub(..) => None,
     };
     let mut areas = Vec::new();
     if before.selected != after.selected {
@@ -537,18 +675,28 @@ pub fn changed_areas(
     if before.notice != after.notice {
         areas.push(notice_area(width, layout));
     }
-    if before.pointer != after.pointer {
-        let size = to_i32(layout.pointer);
-        let square = |(x, y)| Rect {
-            x,
-            y,
-            w: size,
-            h: size,
-        };
-        areas.extend(before.pointer.map(square));
-        areas.extend(after.pointer.map(square));
-    }
+    areas.extend(pointer_areas(layout, before, after));
     areas
+}
+
+/// The pointer's old and new squares, if it moved.
+fn pointer_areas(layout: &Layout, before: &Scene, after: &Scene) -> Vec<Rect> {
+    if before.pointer == after.pointer {
+        return Vec::new();
+    }
+    let size = to_i32(layout.pointer);
+    let square = |(x, y)| Rect {
+        x,
+        y,
+        w: size,
+        h: size,
+    };
+    before
+        .pointer
+        .map(square)
+        .into_iter()
+        .chain(after.pointer.map(square))
+        .collect()
 }
 
 /// The `area` of `frame` (rendered without the pointer) with the pointer

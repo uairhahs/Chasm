@@ -73,11 +73,7 @@ fn run() -> Result<(), String> {
     let vars = join(&dir, "vars");
     let previous = previous_entry(&mut fs, &config, &vars);
     let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
-    let mut startup_notes = remove_created_entry(&mut fs, &vars);
-    if config.sync_trust.verify {
-        startup_notes
-            .push("sync_trust verify is not supported yet; rebooting without asking".into());
-    }
+    let mut startup_notes = startup_notes(&mut fs, &config, &vars);
 
     let mut display = open_screen(&config);
     let size = display.as_ref().map_or((1024, 768), screen::Screen::size);
@@ -90,24 +86,23 @@ fn run() -> Result<(), String> {
     let assets = theme::load(&config, &shown, &geometry, size, &mut |path| {
         read_bytes(&mut fs, &join(&dir, path))
     });
-    let mut menu = Menu::new(
-        geometry.targets(),
-        Item::Entry(default),
-        config.timeout.unwrap_or(0),
-        screen,
-    )
-    .settling(SETTLE_MS);
+    let mut menu = new_menu(&config, &geometry, default, screen, &shown);
     let (mut mice, mut touch) = open_pointers(&config, screen);
     announce(&config, tools.len(), &mice, &touch, size);
     let mut keys = KeyLog::default();
     keys.notes.extend(config.ignored_lines());
     keys.notes.append(&mut startup_notes);
     let tool_titles: Vec<&str> = tools.iter().map(|(tool, _)| tool.title()).collect();
+    let submenus = Submenus::new(&config);
+    let sub_rows = submenus.rows();
     let look = Look {
         titles: &titles,
         tool_titles: &tool_titles,
         assets: &assets,
         geometry: &geometry,
+        submenus: &submenus,
+        sub_rows: &sub_rows,
+        hints: !config.hide_hints,
     };
     let mut redraw = true;
     let mut painter = Painter {
@@ -119,6 +114,9 @@ fn run() -> Result<(), String> {
         if redraw && let Some(display) = display.as_mut() {
             let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
             painter.paint(display, &menu, cursor, (false, keys.notice_shown), &look);
+            if let Some(rows) = look.submenu_rows(&menu, size) {
+                menu.set_submenu_rows(rows);
+            }
             redraw = false;
         }
         let mut events = Vec::new();
@@ -128,7 +126,8 @@ fn run() -> Result<(), String> {
         boot::stall(POLL);
         match keys.poll(&mut menu, &events) {
             Outcome::Start(item) => {
-                if let (Item::Entry(i), false) = (item, config.use_nvram) {
+                // A submenu entry remembers its entry, so `+` selects it.
+                if let (Item::Entry(i) | Item::Sub(i, _), false) = (item, config.use_nvram) {
                     remember(&mut fs, &vars, titles[i]);
                 }
                 if let Item::Tool(t) = item
@@ -389,6 +388,79 @@ fn write_log(fs: &mut FileSystem, dir: &str, text: &str) {
     }
 }
 
+/// Notes for `chasm.log` from before the menu: clean-up of the last
+/// start's boot entry, settings read but not acted on.
+fn startup_notes(fs: &mut FileSystem, config: &Config, vars: &str) -> Vec<String> {
+    let mut notes = remove_created_entry(fs, vars);
+    if config.sync_trust.verify {
+        notes.push("sync_trust verify is not supported yet; rebooting without asking".into());
+    }
+    notes
+}
+
+/// The menu for `config` laid out as `geometry`, `default` selected.
+fn new_menu(
+    config: &Config,
+    geometry: &Layout,
+    default: usize,
+    screen: (i32, i32),
+    tools: &[Tool],
+) -> Menu {
+    Menu::new(
+        geometry.targets(),
+        Item::Entry(default),
+        config.timeout.unwrap_or(0),
+        screen,
+    )
+    .settling(SETTLE_MS)
+    .with_submenus(config.entries.iter().map(|e| e.submenus.len()).collect())
+    .with_shortcuts(menu::shortcuts(config.entries.len(), tools))
+}
+
+/// The entry an item belongs to (0 for tools, which have none).
+fn entry_of(item: Item) -> usize {
+    match item {
+        Item::Entry(i) | Item::Sub(i, _) => i,
+        Item::Tool(_) => 0,
+    }
+}
+
+/// Each entry's submenu screen text: its title and rows (RefindPlus
+/// `InitializeSubScreen`, `AddSubmenu`, `GetMenuEntryReturn`).
+struct Submenus {
+    titles: Vec<String>,
+    rows: Vec<Vec<String>>,
+}
+
+impl Submenus {
+    fn new(config: &Config) -> Self {
+        let titles = config
+            .entries
+            .iter()
+            .map(|e| format!("Boot Options for {}", e.title))
+            .collect();
+        let rows = config
+            .entries
+            .iter()
+            .map(|e| {
+                core::iter::once(format!("Load {} with Default Options", e.title))
+                    .chain(e.submenus.iter().map(|s| s.title.clone()))
+                    .chain(core::iter::once("Return to Main Menu".to_string()))
+                    .collect()
+            })
+            .collect();
+        Self { titles, rows }
+    }
+
+    /// The rows as string slices, per entry.
+    fn rows(&self) -> Vec<Vec<&str>> {
+        self.rows
+            .iter()
+            .map(|r| r.iter().map(String::as_str).collect())
+            .collect()
+    }
+}
+
 /// What the menu shows, fixed for the whole run.
 #[derive(Clone, Copy)]
 struct Look<'a> {
@@ -396,7 +468,34 @@ struct Look<'a> {
     tool_titles: &'a [&'a str],
     assets: &'a theme::Assets,
     geometry: &'a Layout,
+    submenus: &'a Submenus,
+    sub_rows: &'a [Vec<&'a str>],
+    hints: bool,
 }
+
+impl<'a> Look<'a> {
+    /// Entry `entry`'s submenu screen with row `selected` highlighted.
+    fn submenu(&self, (entry, selected): (usize, usize)) -> Option<render::Submenu<'a>> {
+        Some(render::Submenu {
+            title: self.submenus.titles.get(entry)?,
+            rows: self.sub_rows.get(entry)?,
+            selected,
+            icon: self.assets.icons.get(entry)?.as_ref(),
+            hints: self.hints,
+        })
+    }
+
+    /// Where the open submenu's rows are, for the pointer.
+    fn submenu_rows(&self, menu: &Menu, size: (u32, u32)) -> Option<Vec<Rect>> {
+        let sub = self.submenu(menu.submenu()?)?;
+        let theme = &self.assets.theme;
+        render::submenu_layout(size, self.geometry, theme, &sub).map(|l| l.rows)
+    }
+}
+
+/// Selection, countdown, start screen, notice and open submenu (entry,
+/// row) that a frame shows.
+type Drawn = (Item, Option<u32>, bool, bool, Option<(usize, usize)>);
 
 /// Draws the menu. The frame is kept without the pointer; a change repaints
 /// only the areas that differ (tiles, text lines, pointer squares) and shows
@@ -404,8 +503,8 @@ struct Look<'a> {
 /// hover at 3200x2000 does not resend the whole screen.
 struct Painter {
     frame: Image,
-    /// Selection, countdown, start screen and notice the frame shows.
-    drawn: Option<(Item, Option<u32>, bool, bool)>,
+    /// What the frame shows: see [`Drawn`].
+    drawn: Option<Drawn>,
     shown_pointer: Option<(i32, i32)>,
 }
 
@@ -449,20 +548,23 @@ impl Painter {
             tool_titles,
             assets,
             geometry,
+            ..
         } = *look;
-        let scene =
-            |(selected, countdown, starting, notice): (Item, Option<u32>, bool, bool)| Scene {
-                titles,
-                tool_titles,
-                icons: &assets.icons,
-                tool_icons: &assets.tool_icons,
-                selected,
-                countdown,
-                pointer: None,
-                starting,
-                notice,
-            };
-        let key = (menu.selected(), menu.countdown(), starting, notice);
+        let scene = |(selected, countdown, starting, notice, sub): Drawn| Scene {
+            titles,
+            tool_titles,
+            icons: &assets.icons,
+            tool_icons: &assets.tool_icons,
+            selected,
+            countdown,
+            pointer: None,
+            starting,
+            notice,
+            submenu: sub.and_then(|open| look.submenu(open)),
+        };
+        // The start screen shows the chosen entry, not its submenu.
+        let sub = menu.submenu().filter(|_| !starting);
+        let key = (menu.selected(), menu.countdown(), starting, notice, sub);
         let theme = &assets.theme;
         let mut areas = match self.drawn {
             None => vec![Rect {
@@ -818,9 +920,23 @@ fn read_key() -> Option<(Key, Option<u16>)> {
         UefiKey::Special(ScanCode::DOWN) => Key::Down,
         UefiKey::Special(ScanCode::HOME) => Key::Home,
         UefiKey::Special(ScanCode::END) => Key::End,
+        UefiKey::Special(ScanCode::PAGE_UP) => Key::PageUp,
+        UefiKey::Special(ScanCode::PAGE_DOWN) => Key::PageDown,
+        UefiKey::Special(ScanCode::INSERT | ScanCode::FUNCTION_2) => Key::Details,
+        UefiKey::Special(ScanCode::ESCAPE) => Key::Back,
         UefiKey::Special(ScanCode::FUNCTION_10) => Key::Screenshot,
-        UefiKey::Printable(c) if c == '\r' || c == ' ' => Key::Enter,
-        _ => Key::Other,
+        // RefindPlus `RunGenericMenu`: Space goes back like Esc and
+        // Backspace; Tab and `+` open the details (submenu); `\` takes a
+        // screenshot like F10.
+        UefiKey::Printable(c) => match char::from(c) {
+            '\r' | '\n' => Key::Enter,
+            ' ' | '\u{8}' => Key::Back,
+            '\t' | '+' => Key::Details,
+            '\\' => Key::Screenshot,
+            c if c.is_ascii_graphic() => Key::Char(c),
+            _ => Key::Other,
+        },
+        UefiKey::Special(_) => Key::Other,
     };
     Some((key, scan))
 }
@@ -899,8 +1015,11 @@ fn start(
 ) -> Result<(), String> {
     let mut options = None;
     let path = match item {
-        Item::Entry(i) => {
-            let boot = config.entries[i].boot();
+        Item::Entry(_) | Item::Sub(..) => {
+            let boot = match item {
+                Item::Sub(e, s) => config.entries[e].submenu_boot(s),
+                _ => config.entries[entry_of(item)].boot(),
+            };
             let loader = boot.loader.ok_or("entry has no loader")?;
             if !boot.volume.is_empty() {
                 let disks = disks::list();

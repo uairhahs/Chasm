@@ -81,8 +81,22 @@ The same three stages the author used for an earlier Rust port:
 - [x] `default_selection` with `+` and names
 - [ ] `default_selection` digits and time ranges (`1 Linux 3 Windows 08:00 18:00`)
 - [ ] `timeout -1` (DirectBoot), `timeout 0`, `shutdown_after_timeout`
-- [ ] Page Up/Down, Home/End, Tab, digit and letter accelerators
-- [ ] Submenus on screen (Insert, F2, Tab) for `submenuentry`, boot-options line editor
+- [x] Page Up/Down and Home/End as RefindPlus's `UpdateScroll` (a page
+      is the whole entry row; Home and End reach across both rows)
+- [x] Esc, Backspace and **Space** go back (close a submenu; on the main
+      menu they only stop the countdown, as there is nothing to rescan).
+      Chasm used to start the selection on Space; RefindPlus never did.
+- [x] `\` takes a screenshot, like F10
+- [x] Digits 1-9 start the first nine entries; `Z` starts Shutdown
+- [ ] Letters for entries past the ninth; `A` for About (no About yet)
+- [x] Submenus on screen for `submenuentry` (Tab, `+`, Insert, F2): the
+      entry with its default options, each submenu entry, then "Return to
+      Main Menu", laid out as RefindPlus's `ComputeSubScreenWindowSize`;
+      keys and pointer both work. Hints follow `hideui hints`.
+- [ ] Boot-options line editor (Insert/F2 inside a submenu); the hint
+      shown is RefindPlus's no-editor one
+- [ ] The default row says "Load <title> with Default Options" for every
+      entry; RefindPlus names some by OS ("Instance: Windows" and others)
 - [ ] Hidden tags: Delete hides an entry, `hidden_tags` tool restores it
 - [ ] `max_tags` scrolling rows
 - [ ] `screensaver`

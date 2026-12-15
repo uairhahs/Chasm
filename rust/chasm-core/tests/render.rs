@@ -25,6 +25,7 @@ fn scene() -> Scene<'static> {
         starting: false,
         tool_titles: &[],
         notice: false,
+        submenu: None,
     }
 }
 
@@ -375,6 +376,7 @@ mod repaint {
             starting: false,
             tool_titles: &["Reboot", "Shutdown"],
             notice: false,
+            submenu: None,
         }
     }
 
@@ -643,5 +645,149 @@ mod screenshot_notice {
             &with_notice(true),
         );
         assert_eq!(areas, [notice_area(1920, &l)]);
+    }
+}
+
+/// Seam: the submenu screen. RefindPlus `ComputeSubScreenWindowSize` and
+/// `GraphicsMenuStyle`: a window centred on the screen, the entry's icon on
+/// the left, the title, then one text row per item; the selected row is a
+/// white bar. Nothing of the main menu shows.
+mod submenu {
+    use super::*;
+    use chasm_core::layout::submenu;
+    use chasm_core::render::Submenu;
+
+    const ROWS: [&str; 3] = [
+        "Load Linux with Default Options",
+        "Fallback initramfs",
+        "Return to Main Menu",
+    ];
+
+    #[test]
+    fn the_window_is_centred_and_rows_stack_one_line_apart() {
+        let lengths: Vec<usize> = ROWS.iter().map(|r| r.len()).collect();
+        let l = submenu((1920, 1080), (14, 28), 30, &lengths, 128);
+        // Widest row 31 chars: (31 + 2) * 14 = 462 px of row, plus the
+        // icon, twice the 16 px icon spacing, and one cell.
+        assert_eq!(l.window.w, 462 + 128 + 32 + 14);
+        assert_eq!(l.window.x, (1920 - l.window.w) / 2);
+        assert_eq!(l.rows.len(), 3);
+        let line = 28 + 4;
+        for pair in l.rows.windows(2) {
+            assert_eq!(pair[1].y - pair[0].y, line);
+        }
+        assert!(l.rows.iter().all(|r| r.w == 462 && r.h == line));
+        assert_eq!(
+            l.rows[0].x,
+            l.window.x + 128 + 32,
+            "rows start right of the icon"
+        );
+        assert!(l.rows[0].y > l.window.y, "the title comes first");
+        assert!(l.icon.x >= l.window.x && l.icon.w == 128);
+        let bottom = l.rows[2].y + l.rows[2].h;
+        assert!(bottom <= l.window.y + l.window.h);
+    }
+
+    #[test]
+    fn a_short_menu_is_at_least_twenty_cells_wide() {
+        let l = submenu((1920, 1080), (10, 20), 4, &[3, 4], 0);
+        assert_eq!(l.rows[0].w, (20 + 2) * 10);
+    }
+
+    fn open<'a>(selected: usize) -> Scene<'a> {
+        Scene {
+            submenu: Some(Submenu {
+                title: "Boot Options for Linux",
+                rows: &ROWS,
+                selected,
+                icon: None,
+                hints: false,
+            }),
+            ..scene()
+        }
+    }
+
+    fn rows_of(fb_size: (u32, u32)) -> Vec<chasm_core::menu::Rect> {
+        let cell = (2, 1);
+        let lengths: Vec<usize> = ROWS.iter().map(|r| r.len()).collect();
+        let size = (
+            i32::try_from(fb_size.0).unwrap(),
+            i32::try_from(fb_size.1).unwrap(),
+        );
+        submenu(size, cell, "Boot Options for Linux".len(), &lengths, 0).rows
+    }
+
+    #[test]
+    fn the_selected_row_is_a_white_bar_and_the_others_are_background() {
+        let t = Theme {
+            font: Some(tiny_font()),
+            ..theme()
+        };
+        let fb = draw(&t, &open(1), (1920, 1080));
+        let rows = rows_of((1920, 1080));
+        // Bottom-right corner of each row: no text there.
+        let corner = |r: &chasm_core::menu::Rect| {
+            fb.pixel(
+                u32::try_from(r.x + r.w - 1).unwrap(),
+                u32::try_from(r.y + r.h - 1).unwrap(),
+            )
+        };
+        assert_eq!(corner(&rows[1]), [255, 255, 255, 255]);
+        assert_eq!(corner(&rows[0]), [21, 18, 23, 255]);
+        assert_eq!(corner(&rows[2]), [21, 18, 23, 255]);
+    }
+
+    #[test]
+    fn the_main_menu_is_hidden_behind_a_submenu() {
+        let t = Theme {
+            font: Some(tiny_font()),
+            ..theme()
+        };
+        let icons = [Some(Image::solid(4, 4, GREEN)), None];
+        let s = Scene {
+            countdown: Some(3),
+            ..Scene {
+                titles: &["A", "B"],
+                icons: &icons,
+                ..open(0)
+            }
+        };
+        let fb = draw(&t, &s, (1920, 1080));
+        // Entry 0's icon (x 820..948, y 476..604) is outside the window.
+        assert_eq!(fb.pixel(830, 480), [21, 18, 23, 255]);
+    }
+
+    #[test]
+    fn moving_the_submenu_selection_redraws_just_the_two_rows() {
+        use chasm_core::render::changed_areas;
+        let t = Theme {
+            font: Some(tiny_font()),
+            ..theme()
+        };
+        let l = layout((1920, 1080), 0, 0, None);
+        let rows = rows_of((1920, 1080));
+        let areas = changed_areas((1920, 1080), &l, &t, &open(0), &open(2));
+        assert_eq!(areas, vec![rows[0], rows[2]]);
+    }
+
+    #[test]
+    fn opening_or_closing_a_submenu_redraws_everything() {
+        use chasm_core::render::changed_areas;
+        let t = theme();
+        let l = layout((1920, 1080), 0, 0, None);
+        let full = chasm_core::menu::Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        assert_eq!(
+            changed_areas((1920, 1080), &l, &t, &scene(), &open(0)),
+            vec![full]
+        );
+        assert_eq!(
+            changed_areas((1920, 1080), &l, &t, &open(0), &scene()),
+            vec![full]
+        );
     }
 }

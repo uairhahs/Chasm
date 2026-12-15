@@ -132,3 +132,43 @@ fn explore_mouse() {
     snap(&mut vm, "4-back-down");
     eprintln!("{}", vm.serial());
 }
+
+#[test]
+#[ignore = "produces a screenshot of a submenu for review"]
+fn preview_submenu() {
+    let scratch = Scratch::new("preview-submenu");
+    let extra = r#"
+timeout 0
+resolution 3200 2000
+default_selection "Arch Linux"
+menuentry "Arch Linux" {
+    icon /EFI/refind/themes/rectilinear/icons/os_arch.png
+    loader /EFI/Linux/arch.efi
+    submenuentry "Fallback initramfs" {
+        add_options "rd.emergency"
+    }
+    submenuentry "Single user" {
+        add_options "single"
+    }
+}
+"#;
+    let options = Options {
+        resolution: Some((3200, 2000)),
+        ..Options::default()
+    };
+    let mut vm = Vm::boot(&scratch, &real_esp(extra), options);
+    assert!(
+        vm.wait_for("chasm: menu", Duration::from_secs(60))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    vm.key("tab");
+    vm.key("down");
+    std::thread::sleep(Duration::from_secs(2));
+    let _ = vm.screenshot(&scratch);
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/vm/preview-submenu.ppm");
+    std::fs::copy(scratch.path().join("screen.ppm"), &out).unwrap();
+    eprintln!("saved {}", out.display());
+}

@@ -220,7 +220,7 @@ fn the_log_says_what_stopped_the_countdown() {
     eprintln!("{log}");
     assert!(
         log.lines()
-            .any(|l| l.starts_with("countdown stopped at poll ") && l.contains("Key(Other)")),
+            .any(|l| l.starts_with("countdown stopped at poll ") && l.contains("Key(Char('a'))")),
         "{log}"
     );
 }

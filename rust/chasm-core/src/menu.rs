@@ -42,6 +42,8 @@ pub enum Item {
     Entry(usize),
     /// A tool from the tools row, by index.
     Tool(usize),
+    /// A `submenuentry` of a boot entry: (entry, submenu entry), by index.
+    Sub(usize, usize),
 }
 
 /// One report from a relative pointer (mouse, touchpad in mouse mode).
@@ -61,7 +63,15 @@ pub enum Key {
     Down,
     Home,
     End,
+    PageUp,
+    PageDown,
     Enter,
+    /// Open the selected entry's submenu (Tab, `+`, Insert, F2).
+    Details,
+    /// Go back (Esc, Backspace, Space): close a submenu.
+    Back,
+    /// A printable key, for shortcuts.
+    Char(char),
     /// Take a screenshot (F10): stops the countdown, nothing else here.
     Screenshot,
     /// Any other key: stops the countdown, nothing else.
@@ -109,6 +119,29 @@ pub struct Menu {
     pointer_used: bool,
     /// Milliseconds left during which pointer input is ignored.
     settle_ms: u32,
+    /// Number of `submenuentry` blocks per entry.
+    submenus: Vec<usize>,
+    /// Keys that start an item straight away.
+    shortcuts: Vec<(char, Item)>,
+    /// The open submenu, if any.
+    open: Option<Open>,
+    /// Clickable rows of the open submenu, as the caller laid them out.
+    sub_rows: Vec<Rect>,
+}
+
+/// An open submenu: its entry and the selected row. Rows are the entry with
+/// its default options, each submenu entry, then "Return to Main Menu".
+#[derive(Debug, Clone, Copy)]
+struct Open {
+    entry: usize,
+    row: usize,
+}
+
+/// What the pointer is over.
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    Item(Item),
+    Row(usize),
 }
 
 impl Menu {
@@ -130,7 +163,37 @@ impl Menu {
             cursor: (screen.0 / 2, screen.1 / 2),
             pointer_used: false,
             settle_ms: 0,
+            submenus: Vec::new(),
+            shortcuts: Vec::new(),
+            open: None,
+            sub_rows: Vec::new(),
         }
+    }
+
+    /// How many `submenuentry` blocks each entry has, by entry index.
+    #[must_use]
+    pub fn with_submenus(mut self, counts: Vec<usize>) -> Self {
+        self.submenus = counts;
+        self
+    }
+
+    /// Keys that start an item straight away (see [`shortcuts`]).
+    #[must_use]
+    pub fn with_shortcuts(mut self, keys: Vec<(char, Item)>) -> Self {
+        self.shortcuts = keys;
+        self
+    }
+
+    /// The open submenu: (entry, selected row). Row 0 is the entry with its
+    /// default options, rows 1..=n its submenu entries, then Return.
+    #[must_use]
+    pub fn submenu(&self) -> Option<(usize, usize)> {
+        self.open.map(|o| (o.entry, o.row))
+    }
+
+    /// Where the open submenu's rows are on screen, for the pointer.
+    pub fn set_submenu_rows(&mut self, rows: Vec<Rect>) {
+        self.sub_rows = rows;
     }
 
     /// Ignore pointer input for the first `ms`: firmware mouse drivers can
@@ -183,12 +246,17 @@ impl Menu {
         let stopped = self.remaining_ms.take().is_some();
         self.pointer_used = true;
         self.cursor = to;
-        let under = self.item_at(to);
-        if released && let Some(item) = under {
-            return Outcome::Start(item);
+        let under = self.hit(to);
+        if released && let Some(target) = under {
+            return match target {
+                Target::Item(item) => Outcome::Start(item),
+                Target::Row(row) => self.activate_row(row),
+            };
         }
-        if let Some(item) = under {
-            self.selected = item;
+        match (under, self.open.as_mut()) {
+            (Some(Target::Row(row)), Some(open)) => open.row = row,
+            (Some(Target::Item(item)), _) => self.selected = item,
+            _ => {}
         }
         if moved || stopped {
             Outcome::Redraw
@@ -207,8 +275,13 @@ impl Menu {
 
     fn key(&mut self, key: Key) -> Outcome {
         self.remaining_ms = None;
-        let (entries, index) = match self.selected {
-            Item::Entry(i) => (true, i),
+        if let Some(open) = self.open {
+            return self.submenu_key(open, key);
+        }
+        let entries = self.row_len(true);
+        let tools = self.row_len(false);
+        let (in_entries, index) = match self.selected {
+            Item::Entry(i) | Item::Sub(i, _) => (true, i),
             Item::Tool(i) => (false, i),
         };
         let row = |entries: bool, i: usize| {
@@ -218,23 +291,108 @@ impl Menu {
                 Item::Tool(i)
             }
         };
-        let last = self.row_len(entries).saturating_sub(1);
+        let last = self.row_len(in_entries).saturating_sub(1);
+        let first_item = if entries > 0 {
+            Item::Entry(0)
+        } else {
+            Item::Tool(0)
+        };
+        let last_item = if tools > 0 {
+            Item::Tool(tools - 1)
+        } else {
+            Item::Entry(entries.saturating_sub(1))
+        };
         self.selected = match key {
             Key::Enter => return Outcome::Start(self.selected),
-            Key::Left => row(entries, index.saturating_sub(1)),
-            Key::Right => row(entries, (index + 1).min(last)),
-            Key::Home => row(entries, 0),
-            Key::End => row(entries, last),
+            Key::Char(c) => {
+                let c = c.to_ascii_uppercase();
+                if let Some(&(_, item)) = self.shortcuts.iter().find(|(k, _)| *k == c) {
+                    return Outcome::Start(item);
+                }
+                self.selected
+            }
+            Key::Details => {
+                if in_entries && self.submenus.get(index).copied().unwrap_or(0) > 0 {
+                    self.open = Some(Open {
+                        entry: index,
+                        row: 0,
+                    });
+                }
+                self.selected
+            }
+            Key::Left => row(in_entries, index.saturating_sub(1)),
+            Key::Right => row(in_entries, (index + 1).min(last)),
+            Key::Home => first_item,
+            Key::End => last_item,
+            // RefindPlus `UpdateScroll`: a page is the whole entry row.
+            Key::PageUp => match self.selected {
+                Item::Tool(0) if entries > 0 => Item::Entry(entries - 1),
+                Item::Tool(_) => Item::Tool(0),
+                _ => first_item,
+            },
+            Key::PageDown => match self.selected {
+                Item::Entry(i) if i + 1 >= entries && tools > 0 => Item::Tool(0),
+                Item::Tool(_) => last_item,
+                _ => Item::Entry(entries.saturating_sub(1)),
+            },
             Key::Up | Key::Down => {
-                let other = !entries;
+                let other = !in_entries;
                 match self.row_len(other) {
                     0 => self.selected,
                     n => row(other, index.min(n - 1)),
                 }
             }
-            Key::Other | Key::Screenshot => self.selected,
+            Key::Back | Key::Other | Key::Screenshot => self.selected,
         };
         Outcome::Redraw
+    }
+
+    /// A key while a submenu is open.
+    fn submenu_key(&mut self, open: Open, key: Key) -> Outcome {
+        let last = self.submenus.get(open.entry).copied().unwrap_or(0) + 1;
+        let row = match key {
+            Key::Enter => return self.activate_row(open.row),
+            Key::Back => return self.close(),
+            Key::Up | Key::Left => open.row.saturating_sub(1),
+            Key::Down | Key::Right => (open.row + 1).min(last),
+            Key::Home | Key::PageUp => 0,
+            Key::End | Key::PageDown => last,
+            Key::Char(_) | Key::Details | Key::Other | Key::Screenshot => return Outcome::Wait,
+        };
+        self.open = Some(Open { row, ..open });
+        Outcome::Redraw
+    }
+
+    /// Choose row `row` of the open submenu.
+    fn activate_row(&mut self, row: usize) -> Outcome {
+        let Some(open) = self.open else {
+            return Outcome::Wait;
+        };
+        let subs = self.submenus.get(open.entry).copied().unwrap_or(0);
+        match row {
+            0 => Outcome::Start(Item::Entry(open.entry)),
+            r if r <= subs => Outcome::Start(Item::Sub(open.entry, r - 1)),
+            _ => self.close(),
+        }
+    }
+
+    fn close(&mut self) -> Outcome {
+        self.open = None;
+        self.sub_rows.clear();
+        Outcome::Redraw
+    }
+
+    /// What is under (`x`, `y`): submenu rows while one is open, otherwise
+    /// the menu's tiles.
+    fn hit(&self, at: (i32, i32)) -> Option<Target> {
+        if self.open.is_some() {
+            return self
+                .sub_rows
+                .iter()
+                .position(|r| r.contains(at.0, at.1))
+                .map(Target::Row);
+        }
+        self.item_at(at).map(Target::Item)
     }
 
     fn item_at(&self, (x, y): (i32, i32)) -> Option<Item> {
@@ -308,6 +466,22 @@ impl Menu {
             }
         }
     }
+}
+
+/// RefindPlus `Main/scan.c` shortcut keys: digits 1-9 for the first nine
+/// entries, `Z` for Shutdown. (RefindPlus also gives `A` to About, which
+/// Chasm doesn't have, and letters to entries past the ninth.)
+#[must_use]
+pub fn shortcuts(entries: usize, tools: &[crate::config::Tool]) -> Vec<(char, Item)> {
+    let digits = (0..entries.min(9)).map(|i| {
+        let digit = char::from_digit(u32::try_from(i + 1).unwrap_or(0), 10).unwrap_or('0');
+        (digit, Item::Entry(i))
+    });
+    let tools = tools
+        .iter()
+        .position(|t| *t == crate::config::Tool::Shutdown)
+        .map(|i| ('Z', Item::Tool(i)));
+    digits.chain(tools).collect()
 }
 
 /// Index of the entry to select first. `selection` is `default_selection`
