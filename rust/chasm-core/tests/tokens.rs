@@ -166,3 +166,12 @@ fn ignored_tokens_read_as_log_lines() {
         ]
     );
 }
+
+#[test]
+fn a_submenuentry_is_supported_so_the_log_does_not_list_it() {
+    let config = parse(
+        "menuentry \"m\" {\n loader \\a.efi\n submenuentry \"s\" {\n  loader \\b.efi\n }\n}\n",
+    );
+    assert_eq!(config.entries[0].submenus.len(), 1);
+    assert!(config.ignored.is_empty(), "{:?}", config.ignored);
+}

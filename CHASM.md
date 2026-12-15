@@ -60,7 +60,8 @@ reads the same `config.conf` (and `include`s), theme, `drivers_x64` and `vars/Pr
 two can be switched freely. It is not a general replacement for RefindPlus.
 
 **Supported:** manual `menuentry` stanzas (`loader`, `icon`, `volume` by partition GUID, label or
-name, `ostype`); `timeout` and `default_selection` (including `+` for the last booted entry); the
+name, `ostype`) and their `submenuentry` blocks (own `loader`, `initrd`, `options`, `add_options`,
+`volume`; opened with Tab, `+`, Insert or F2, as in RefindPlus); `timeout` and `default_selection` (including `+` for the last booted entry); the
 graphical menu with banner, selection images, PNG font and icons; `showtools` (shell, gdisk,
 memtest, reboot, shutdown, firmware, exit); keyboard, mouse (`enable_mouse`, `mouse_size`,
 `mouse_speed`) and touch (`enable_touch`); `resolution`; Secure Boot (firmware verifies whatever

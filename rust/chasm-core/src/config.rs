@@ -233,8 +233,8 @@ impl Ignored {
             | "badram_fix_wide" | "max_snapshots" | "max_tags" | "support_gzipped_loaders"
             | "unicode_collation" | "mitigate_primed_buffer"
             // menuentry bodies
-            | "graphics" | "submenuentry" | "firmware_bootnum" => Self::NotYet,
-            "options" | "initrd" | "disabled" | "add_options" => Self::Misplaced,
+            | "graphics" | "firmware_bootnum" => Self::NotYet,
+            "options" | "initrd" | "disabled" | "add_options" | "submenuentry" => Self::Misplaced,
             _ => Self::Unknown,
         }
     }
@@ -693,7 +693,6 @@ fn read_stanza(
                     .map(|c| c.to_ascii_uppercase());
             }
             "submenuentry" => {
-                note(ignored, "submenuentry");
                 let sub = read_submenu(value, lines, ignored, &mut disabled);
                 entry.submenus.push(sub);
             }
