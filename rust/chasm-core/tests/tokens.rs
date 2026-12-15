@@ -82,7 +82,12 @@ fn every_refindplus_token_in_a_stanza_is_recognised() {
         };
         let config = parse(&format!("menuentry \"m\" {{\n{body}}}\n"));
         assert!(unknown(&config).is_empty(), "{token}: {:?}", config.ignored);
-        assert_eq!(config.entries.len(), 1, "{token}");
+        // `disabled` drops the entry; every other token keeps it.
+        assert_eq!(
+            config.entries.len(),
+            usize::from(token != "disabled"),
+            "{token}"
+        );
     }
 }
 

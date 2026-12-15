@@ -17,6 +17,18 @@ fn main() -> Status {
         .ok()
         .and_then(|image| image.file_path().map(alloc::string::ToString::to_string));
     println!("chasm-payload started: {}", path.as_deref().unwrap_or("?"));
+    let options = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
+        .ok()
+        .and_then(|image| {
+            image
+                .load_options_as_cstr16()
+                .ok()
+                .map(alloc::string::ToString::to_string)
+        });
+    println!(
+        "chasm-payload options: [{}]",
+        options.as_deref().unwrap_or("")
+    );
     // A "slow" loader keeps the screen as chasm left it, for screenshots.
     if path.as_deref().is_some_and(|p| p.contains("slow")) {
         boot::stall(core::time::Duration::from_secs(10));

@@ -42,8 +42,15 @@ The same three stages the author used for an earlier Rust port:
 - [x] Every token accepted; unknown, no-effect and not-yet tokens logged to
       `chasm.log` (the token list is read from `Main/config.c` by the tests)
 - [ ] Defaults table matching RefindPlus for every token
-- [ ] `menuentry`: `options`, `add_options`, `initrd` (several), `graphics`,
-      `disabled`, `submenuentry` (with its own `loader`/`options`/`initrd`/`add_options`)
+- [x] `menuentry`: `options` and `initrd` passed to the loader exactly as
+      RefindPlus does (VM parity test); `disabled` anywhere in a stanza drops it.
+      RefindPlus reads one `initrd` per stanza (the last line wins), not several
+- [x] `submenuentry` read with its own `loader`, `options`, `add_options`,
+      `initrd`, `graphics`, `volume`. **Differs from RefindPlus on purpose:**
+      RefindPlus copies the entry before storing its `options`, so a submenu
+      loses them (the sample config's "fallback initramfs" entry would boot
+      without `root=`); chasm follows the docs and starts from the whole entry
+- [ ] `graphics` read; its effect comes with `use_graphics_for` below
 - [ ] Token aliases (`renderer_text`/`text_renderer`, `don't_scan_*`,
       `disable_bootlogo*` for `disable_exitlogo*`, ...) applied like their main name
 
@@ -75,7 +82,7 @@ The same three stages the author used for an earlier Rust port:
 - [ ] `default_selection` digits and time ranges (`1 Linux 3 Windows 08:00 18:00`)
 - [ ] `timeout -1` (DirectBoot), `timeout 0`, `shutdown_after_timeout`
 - [ ] Page Up/Down, Home/End, Tab, digit and letter accelerators
-- [ ] Submenus (Insert, F2, Tab), boot-options line editor
+- [ ] Submenus on screen (Insert, F2, Tab) for `submenuentry`, boot-options line editor
 - [ ] Hidden tags: Delete hides an entry, `hidden_tags` tool restores it
 - [ ] `max_tags` scrolling rows
 - [ ] `screensaver`

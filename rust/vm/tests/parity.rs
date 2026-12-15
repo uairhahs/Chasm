@@ -189,3 +189,39 @@ fn refindplus_ignores_the_guid_after_uuid() {
         vm.serial()
     );
 }
+
+const OPTIONS_CONFIG: &str = r#"
+timeout 1
+scanfor manual
+menuentry Linux {
+    loader /EFI/payload/a.efi
+    initrd /boot/initramfs-linux.img
+    options "root=PARTUUID=5028fa50 rw quiet"
+}
+"#;
+
+/// The command line `loader` hands to the payload for `OPTIONS_CONFIG`.
+fn options_passed_by(name: &str, loader: &std::path::Path) -> Option<String> {
+    let scratch = Scratch::new(name);
+    let payload = efi("chasm-payload");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", loader)
+        .file("EFI/BOOT/config.conf", OPTIONS_CONFIG)
+        .copy("EFI/payload/a.efi", &payload);
+    let mut vm = Vm::boot(&scratch, &esp, Options::default());
+    let line = vm.wait_for("chasm-payload options:", Duration::from_secs(60));
+    vm.wait_exit(Duration::from_secs(10));
+    line.map(|l| l.trim().to_owned())
+}
+
+#[test]
+fn options_and_initrd_reach_the_loader_as_refindplus_passes_them() {
+    let Some(c) = binary("CHASM_C_EFI", C_CHASM) else {
+        return;
+    };
+    let expected = r"chasm-payload options: [root=PARTUUID=5028fa50 rw quiet initrd=\boot\initramfs-linux.img]";
+    let from_c = options_passed_by("options-c", &c);
+    let from_rust = options_passed_by("options-rust", &efi("chasm"));
+    assert_eq!(from_c.as_deref(), Some(expected), "C chasm");
+    assert_eq!(from_rust.as_deref(), Some(expected), "Rust chasm");
+}

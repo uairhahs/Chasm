@@ -11,7 +11,9 @@ repository = "https://github.com/uairhahs/chasm"
 publish = false
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# Denied everywhere; chasm allows it in one place (setting a loader's
+# command line), and chasm-core forbids it outright.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

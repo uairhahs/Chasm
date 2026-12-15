@@ -749,36 +749,38 @@ fn start(
     ready: &mut dyn FnMut(),
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
+    let mut options = None;
     let path = match item {
         Item::Entry(i) => {
-            let entry = &config.entries[i];
-            let loader = entry.loader.as_deref().ok_or("entry has no loader")?;
-            if !entry.volume.is_empty() {
+            let boot = config.entries[i].boot();
+            let loader = boot.loader.ok_or("entry has no loader")?;
+            if !boot.volume.is_empty() {
                 let disks = disks::list();
                 let infos: Vec<_> = disks.iter().map(|d| d.volume.clone()).collect();
                 // RefindPlus uses its own volume when the named one does not
                 // match; chasm also does when the loader is not there.
-                match volumes::pick_volume(&entry.volume, &infos) {
-                    Some(d) => match load_from(disks[d].handle, loader) {
+                match volumes::pick_volume(&boot.volume, &infos) {
+                    Some(d) => match load_from(disks[d].handle, &loader) {
                         Ok(image) => {
                             ready();
-                            return boot::start_image(image)
+                            return start_with(image, boot.options.as_deref())
                                 .map_err(|e| format!("start {loader}: {e}"));
                         }
                         Err(e) => notes.push(format!("{e}; trying chasm's own volume")),
                     },
                     None => notes.push(format!(
                         "no volume matches {:?}; using chasm's own",
-                        entry.volume
+                        boot.volume
                     )),
                 }
             }
+            options = boot.options;
             loader
         }
         Item::Tool(t) => {
             let (tool, path) = &tools[t];
             match tools::action(*tool) {
-                Action::Launch => path.as_deref().ok_or("tool binary missing")?,
+                Action::Launch => path.clone().ok_or("tool binary missing")?,
                 Action::Reboot => return reset(ResetType::COLD),
                 Action::Shutdown => return reset(ResetType::SHUTDOWN),
                 Action::Firmware => {
@@ -800,9 +802,30 @@ fn start(
             }
         }
     };
-    let image = load(fs, path)?;
+    let image = load(fs, &path)?;
     ready();
-    boot::start_image(image).map_err(|e| format!("start {path}: {e}"))
+    start_with(image, options.as_deref()).map_err(|e| format!("start {path}: {e}"))
+}
+
+/// Start `image` with `options` as its command line (UCS-2 with its
+/// terminating null, as RefindPlus passes it).
+#[allow(unsafe_code)]
+fn start_with(image: uefi::Handle, options: Option<&str>) -> Result<(), String> {
+    let options = options
+        .map(CString16::try_from)
+        .transpose()
+        .map_err(|_| "options are not UCS-2")?;
+    if let Some(options) = &options {
+        let bytes = options.as_bytes();
+        let size = u32::try_from(bytes.len()).map_err(|_| "options too long")?;
+        let mut loaded = boot::open_protocol_exclusive::<LoadedImage>(image)
+            .map_err(|e| format!("loaded image: {e}"))?;
+        // SAFETY: `options` outlives the started image's use of it: it is
+        // dropped only after `start_image` returns, and a loader that never
+        // returns (it took over the machine) never sees it freed.
+        unsafe { loaded.set_load_options(bytes.as_ptr(), size) };
+    }
+    boot::start_image(image).map_err(|e| e.to_string())
 }
 
 /// Reset the machine; only returns (with an error) if the firmware does.

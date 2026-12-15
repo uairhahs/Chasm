@@ -1,5 +1,6 @@
 //! chasm boot manager logic, independent of UEFI so it can be tested on the host.
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

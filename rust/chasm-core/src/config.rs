@@ -62,6 +62,9 @@ pub enum Ignored {
     NoEffect,
     /// Not a RefindPlus token.
     Unknown,
+    /// A RefindPlus token where RefindPlus doesn't read it: a stanza setting
+    /// in the main file, or `add_options` outside a `submenuentry`.
+    Misplaced,
 }
 
 impl Ignored {
@@ -110,8 +113,8 @@ impl Ignored {
             | "badram_fix_wide" | "max_snapshots" | "max_tags" | "support_gzipped_loaders"
             | "unicode_collation" | "mitigate_primed_buffer"
             // menuentry bodies
-            | "options" | "add_options" | "initrd" | "graphics" | "disabled"
-            | "submenuentry" | "firmware_bootnum" => Self::NotYet,
+            | "graphics" | "submenuentry" | "firmware_bootnum" => Self::NotYet,
+            "options" | "initrd" | "disabled" | "add_options" => Self::Misplaced,
             _ => Self::Unknown,
         }
     }
@@ -125,6 +128,7 @@ impl Config {
                 Ignored::NotYet => "is not supported by chasm yet",
                 Ignored::NoEffect => "has no effect on a UEFI PC (Mac or legacy BIOS only)",
                 Ignored::Unknown => "is not a RefindPlus setting",
+                Ignored::Misplaced => "is ignored where it appears (stanza-only setting)",
             };
             format!("config: {token} {why}")
         })
@@ -133,9 +137,12 @@ impl Config {
 
 /// Record `token` in `ignored` unless it is already there.
 fn note(ignored: &mut Vec<(String, Ignored)>, token: &str) {
+    note_as(ignored, token, Ignored::of(&token.to_ascii_lowercase()));
+}
+
+fn note_as(ignored: &mut Vec<(String, Ignored)>, token: &str, why: Ignored) {
     let token = token.to_ascii_lowercase();
     if !ignored.iter().any(|(t, _)| *t == token) {
-        let why = Ignored::of(&token);
         ignored.push((token, why));
     }
 }
@@ -242,6 +249,87 @@ pub struct MenuEntry {
     pub volume: Vec<String>,
     /// First letter of `ostype`, upper-cased (`L` for Linux, `W` for Windows).
     pub ostype: Option<char>,
+    /// `options`: the loader's command line (the last line wins).
+    pub options: Option<String>,
+    /// `initrd`: passed as `initrd=<path>` after the options (the last line wins).
+    pub initrd: Option<String>,
+    /// `graphics on|off`; `None` when not set.
+    pub graphics: Option<bool>,
+    /// `submenuentry` blocks, in file order.
+    pub submenus: Vec<SubEntry>,
+}
+
+/// One `submenuentry "Title" { ... }` inside a `menuentry`. Unset fields
+/// come from the entry.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SubEntry {
+    pub title: String,
+    pub loader: Option<String>,
+    pub initrd: Option<String>,
+    /// Replaces the entry's options.
+    pub options: Option<String>,
+    /// Appended to the options, in order.
+    pub add_options: Vec<String>,
+    pub graphics: Option<bool>,
+    pub volume: Vec<String>,
+}
+
+/// What starting an entry or submenu entry needs.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Boot {
+    pub loader: Option<String>,
+    /// The command line, as RefindPlus builds it: options, then `initrd=`.
+    pub options: Option<String>,
+    pub volume: Vec<String>,
+    pub graphics: Option<bool>,
+}
+
+impl MenuEntry {
+    /// How to start the entry itself.
+    #[must_use]
+    pub fn boot(&self) -> Boot {
+        Boot {
+            loader: self.loader.clone(),
+            options: command_line(self.options.as_deref(), &[], self.initrd.as_deref()),
+            volume: self.volume.clone(),
+            graphics: self.graphics,
+        }
+    }
+
+    /// How to start submenu entry `i`. As RefindPlus's docs describe (its
+    /// parser differs: submenus lose the entry's `options`), a submenu
+    /// starts from the whole entry and replaces or adds to it.
+    ///
+    /// # Panics
+    /// When `i` is not a submenu index.
+    #[must_use]
+    pub fn submenu_boot(&self, i: usize) -> Boot {
+        let sub = &self.submenus[i];
+        let options = sub.options.as_deref().or(self.options.as_deref());
+        let initrd = sub.initrd.as_deref().or(self.initrd.as_deref());
+        Boot {
+            loader: sub.loader.clone().or_else(|| self.loader.clone()),
+            options: command_line(options, &sub.add_options, initrd),
+            volume: if sub.volume.is_empty() {
+                self.volume.clone()
+            } else {
+                sub.volume.clone()
+            },
+            graphics: sub.graphics.or(self.graphics),
+        }
+    }
+}
+
+/// `options`, each of `add`, then `initrd=<path>`, space-separated.
+fn command_line(options: Option<&str>, add: &[String], initrd: Option<&str>) -> Option<String> {
+    let initrd = initrd.map(|i| format!("initrd={i}"));
+    let parts: Vec<&str> = options
+        .into_iter()
+        .chain(add.iter().map(String::as_str))
+        .chain(initrd.as_deref())
+        .filter(|p| !p.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 /// Parse `text`; `include` returns the contents of a file named by an
@@ -322,8 +410,9 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
             // RefindPlus ignores these when malformed.
             "screen_rgb" | "include" => {}
             "menuentry" => {
-                let entry = read_stanza(value, &mut lines, &mut config.ignored);
-                config.entries.push(entry);
+                if let Some(entry) = read_stanza(value, &mut lines, &mut config.ignored) {
+                    config.entries.push(entry);
+                }
             }
             other => note(&mut config.ignored, other),
         }
@@ -354,16 +443,18 @@ fn list(tokens: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Read the body of a `menuentry` up to its closing `}`.
+/// Read the body of a `menuentry` up to its closing `}`; `None` when it
+/// is `disabled` anywhere, submenus included (as RefindPlus's `GetIsDisabled`).
 fn read_stanza(
     title: Option<String>,
     lines: &mut impl Iterator<Item = Vec<String>>,
     ignored: &mut Vec<(String, Ignored)>,
-) -> MenuEntry {
+) -> Option<MenuEntry> {
     let mut entry = MenuEntry {
         title: title.unwrap_or_default(),
         ..MenuEntry::default()
     };
+    let mut disabled = false;
     while let Some(tokens) = lines.next() {
         if tokens[0] == "}" {
             break;
@@ -373,6 +464,13 @@ fn read_stanza(
             "loader" => entry.loader = value,
             "icon" => entry.icon = value,
             "volume" => entry.volume = tokens[1..].to_vec(),
+            "options" => entry.options = value,
+            "initrd" => entry.initrd = value,
+            "disabled" => disabled = true,
+            "graphics" => {
+                note(ignored, "graphics");
+                entry.graphics = Some(boolean(&tokens));
+            }
             "ostype" => {
                 entry.ostype = value
                     .and_then(|v| v.chars().next())
@@ -380,16 +478,44 @@ fn read_stanza(
             }
             "submenuentry" => {
                 note(ignored, "submenuentry");
-                for inner in lines.by_ref() {
-                    if inner[0] == "}" {
-                        break;
-                    }
-                }
+                let sub = read_submenu(value, lines, ignored, &mut disabled);
+                entry.submenus.push(sub);
             }
+            "add_options" => note_as(ignored, "add_options", Ignored::Misplaced),
             other => note(ignored, other),
         }
     }
-    entry
+    (!disabled).then_some(entry)
+}
+
+/// Read a `submenuentry` body up to its closing `}`.
+fn read_submenu(
+    title: Option<String>,
+    lines: &mut impl Iterator<Item = Vec<String>>,
+    ignored: &mut Vec<(String, Ignored)>,
+    disabled: &mut bool,
+) -> SubEntry {
+    let mut sub = SubEntry {
+        title: title.unwrap_or_default(),
+        ..SubEntry::default()
+    };
+    for tokens in lines.by_ref() {
+        if tokens[0] == "}" {
+            break;
+        }
+        let value = tokens.get(1).cloned();
+        match tokens[0].to_ascii_lowercase().as_str() {
+            "loader" => sub.loader = value,
+            "initrd" => sub.initrd = value,
+            "options" => sub.options = value,
+            "add_options" => sub.add_options.extend(value),
+            "volume" => sub.volume = tokens[1..].to_vec(),
+            "disabled" => *disabled = true,
+            "graphics" => sub.graphics = Some(boolean(&tokens)),
+            other => note(ignored, other),
+        }
+    }
+    sub
 }
 
 /// Split one line the way RefindPlus's `ReadTokenLine` does: tokens are
