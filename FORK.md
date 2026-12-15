@@ -1,8 +1,7 @@
-# Chasm: hard fork plan
+# Chasm: the hard fork
 
-Status: **in progress** (2026-12-15). Steps 1-6 are done; 7 (downstream
-repositories) and 8 (identity: theme, logo, About screen) are next. The
-decisions are at the end.
+Done on 2026-12-15, in version 0.2.0. This file records what was decided
+and what changed; the decisions are at the end.
 
 Chasm started as a small patch on RefindPlus (the menu countdown never
 fired while a pointer device sent idle reports) and grew into a test-first
@@ -12,7 +11,7 @@ Boot Loader Specification entries, systemd's Boot Loader Interface, a NixOS
 module), and it differs from RefindPlus on purpose in a number of places.
 Following RefindPlus releases no longer makes sense: the two share no code.
 
-This plan turns the repository into Chasm's own project: Rust only, its
+The fork turned the repository into Chasm's own project: Rust only, its
 own name and identity, still able to read rEFInd and RefindPlus configs.
 
 ## Identity
@@ -42,19 +41,17 @@ with and where it came from.
 
 **What makes it Chasm, in the product itself:**
 
-| Where | Now | After the fork |
+| Where | Before the fork | After the fork |
 |---|---|---|
 | Binary | `chasm_x64.efi` | unchanged |
 | Firmware boot entry | "Chasm" | unchanged |
 | Log | `chasm.log`, `chasm.previous.log` | unchanged |
 | Version | `0.1.0` in Cargo, `-chasmN` for the C build | Chasm's own SemVer from `0.2.0`; the `-chasmN` scheme ends with the C build |
-| Default theme | none (a theme is required) | a built-in Chasm theme: banner, wordmark, icons, font (also closes the parity item "built-in banner, icons and font") |
-| About screen | not implemented | "Chasm <version>", the licence, and credits to rEFIt, rEFInd and RefindPlus |
+| Default theme | none (a theme is required) | a built-in Chasm theme for whatever a theme leaves out: icons, selection, pointer, a proportional Saira font, a dark background (no banner) |
+| About screen | not implemented | the emblem, "Chasm <version>", credits to RefindPlus, rEFInd and rEFIt, the licence, the firmware and screen |
 | Install folder | `EFI\chasm\` (NixOS module) or next to RefindPlus in `EFI\refind\` | `EFI\chasm\` everywhere, with its own `config.conf` (Decisions 1, 2) |
-| Logo | none | a wordmark and an icon (for the menu's own tool icon, the README and the repository) |
+| Logo | none | the emblem (a canyon in a ring) and the wordmark: README banner, About screen, `os_chasm` icon |
 
-The built-in theme and the logo need design work; they are their own
-slice, after the restructure.
 
 ## Licence and credits
 
@@ -75,12 +72,13 @@ chasm/                     (default branch: chasm)
 ├── CREDITS.md, LICENSE.txt
 ├── Cargo.toml, Cargo.lock, rust-toolchain.toml, clippy.toml
 ├── chasm/ chasm-core/ chasm-snapshots/ payload/ vm/ bios/
+├── chasm-core/builtin/    the built-in theme: SVG sources, PNGs, render.sh
+├── docs/assets/           README banner and screenshots
 ├── nix/                   flake module, package, tests (paths updated)
-├── flake.nix, flake.lock
-└── theme/                 the built-in theme's sources (later slice)
+└── flake.nix, flake.lock
 ```
 
-Everything of RefindPlus's goes: `Main/`, `libeg/`, `EfiLib/`, `Library/`,
+Everything of RefindPlus's went: `Main/`, `libeg/`, `EfiLib/`, `Library/`,
 `include/`, `filesystems/`, `gptsync/`, `mok/`, `net/`, `keys/`, the `.dsc`,
 `.dec` and `.inf` files, `BUILDING.md`, `BADRAM.md`, `README-Dev.md`, the
 upstream `README.md`, the sample configs and upstream's issue-helper
@@ -88,49 +86,47 @@ workflows.
 
 ## Steps
 
-Each step is one commit (or a short series) and leaves the tree building
+Each step was one commit (or a short series) and left the tree building
 and tested.
 
-1. ✅ **Freeze the C fork.** Create branch `refindplus` at the last commit
-   that builds the C Chasm, and tag it `c-chasm-final`. That branch keeps
-   upstream's history and the `-chasmN` builds; it gets no new work.
-2. ✅ **Cut the tests loose from the C tree.**
-   - `chasm-core/tests/tokens.rs` reads `Main/config.c` with
-     `include_str!` to get RefindPlus's token list. Replace it with a
-     fixture, `tests/fixtures/refindplus-tokens.txt`, extracted once from
-     RefindPlus `v0.14.2.AF` by a small script kept next to it (with the tag
-     it was taken from), so the "every RefindPlus token is accepted" rule
-     still holds.
-   - `vm/tests/parity.rs` finds the stock RefindPlus binary through
-     `CHASM_STOCK_EFI` or a path in the author's home folder. Replace the
-     fallback path with a Nix-fetched, hash-pinned RefindPlus release, passed
-     in the same variable; without it the differential tests skip, as now.
-     The C Chasm binary (`CHASM_C_EFI`) goes once the C build is frozen.
-3. ✅ **Move `rust/` to the top level** and delete the RefindPlus tree listed
-   above. Update `nix/package.nix` (`root = ../rust`), the flake, the VM
-   harness's relative paths and the docs' links.
-4. ✅ **Rename the docs.** `CHASM.md` becomes `README.md` with the identity
-   text above (and without its claim that the UEFI binary has no `unsafe`:
-   `main.rs` and `pci.rs` have three blocks, for load options and PCI I/O); `rust/PARITY.md` becomes `COMPATIBILITY.md` (next section);
-   `CREDITS.txt` becomes `CREDITS.md`.
-5. ✅ **CI.** Remove upstream's workflows. Add one that runs `cargo fmt
-   --check`, `cargo clippy`, `cargo test` and the UEFI build, and
-   `nix flake check` for the VM and NixOS tests.
-6. ✅ **Names in metadata.** Repository description and topics, flake
-   `description`, crate `description`s, Cargo `version` 0.2.0 for the first
-   version after the fork (a git tag only; see Decisions 4). Drop the `upstream` remote.
-   Still to do when the fork is pushed: the GitHub repository description
-   and topics, and the `v0.2.0` tag.
-7. **Downstream repositories** (the author's own): move installs that sit
-   in `EFI\refind\` to `EFI\chasm\` (copy `config.conf` and the theme,
-   fix absolute `/EFI/refind/...` paths in it, repoint the firmware entry),
-   keeping RefindPlus in `EFI\refind\` as the fallback; point anything that
-   installs the C build (signed `-chasmN` builds, `--restore` to stock
-   RefindPlus) at the Rust build or at the `refindplus` branch; follow the
-   flake's new layout. The flake input URL (`github:uairhahs/chasm`) and
-   the module name (`boot.loader.chasm`) stay as they are.
-8. **Identity work** (separate slices): the built-in theme, the logo, the
-   About screen.
+1. **Froze the C fork.** Branch `refindplus` and tag `c-chasm-final` mark
+   the last commit that builds the C Chasm. That branch keeps upstream's
+   history and the `-chasmN` builds; it gets no new work.
+2. **Cut the tests loose from the C tree.**
+   - `chasm-core/tests/tokens.rs` used to read `Main/config.c` for
+     RefindPlus's token list. It reads a fixture now,
+     `tests/fixtures/refindplus-tokens.txt`, extracted from RefindPlus
+     `v0.14.2.AF` by the script next to it, so the "every RefindPlus token
+     is accepted" rule still holds.
+   - `vm/tests/parity.rs` compares against a Nix-fetched, hash-pinned
+     RefindPlus release (`vm/refindplus.nix`) instead of a binary in the
+     author's home folder. The C Chasm comparison went with the C build.
+3. **Moved `rust/` to the top level** and deleted the RefindPlus tree
+   listed above; `nix/package.nix`, the flake, the VM harness and the
+   docs' links followed.
+4. **Renamed the docs.** `CHASM.md` became `README.md`, with the identity
+   text above and without its old claim that the UEFI binary has no
+   `unsafe` (`main.rs` and `pci.rs` have three blocks, for load options and
+   PCI I/O); `rust/PARITY.md` became `COMPATIBILITY.md` (next section);
+   `CREDITS.txt` became `CREDITS.md`.
+5. **CI.** Upstream's workflows went. One workflow runs `cargo fmt
+   --check`, `cargo clippy`, `cargo test` and the UEFI build, the VM tests,
+   and `nix flake check` for the NixOS tests.
+6. **Names in metadata.** Repository description and topics, flake and
+   crate descriptions, and one workspace version, 0.2.0, tagged `v0.2.0`
+   (a git tag only; see Decisions 4). The `upstream` remote was dropped.
+7. **Downstream repositories** (the author's own). Installs next to
+   RefindPlus moved from `EFI\refind\` to `EFI\chasm\` with their own
+   `config.conf`, theme, drivers and `vars`, and their own firmware entry;
+   RefindPlus stays in `EFI\refind\` as the fallback. The script that
+   installed signed C builds now installs only the frozen fallback, and a
+   new one installs Chasm. The NixOS hosts follow the flake's new layout;
+   the flake input URL (`github:uairhahs/chasm`) and the module name
+   (`boot.loader.chasm`) are unchanged.
+8. **Identity.** The emblem and wordmark (README banner), a built-in theme
+   compiled into Chasm for whatever a config's theme leaves out (icons,
+   selection, pointer, a proportional Saira font, a dark background), and
+   an About screen (the `about` tool, or `A`).
 
 ## From parity to compatibility
 
@@ -164,7 +160,7 @@ Made 2026-12-15.
    folder. Everything it reads or writes is relative to its own folder:
    `config.conf`, themes, `drivers_x64`, `vars\PreviousBoot`, the logs. The
    NixOS module already installs this way; installs that sit next to
-   RefindPlus in `EFI\refind\` move (step 7). Chasm and RefindPlus then
+   RefindPlus in `EFI\refind\` moved (step 7). Chasm and RefindPlus then
    keep separate last-booted entries.
 2. **Config file: `config.conf`.** Same name, same format as rEFInd and
    RefindPlus, for as much interoperability as possible: switching is

@@ -48,13 +48,23 @@ don't report problems with Chasm to them.
 - **History:** the C fork of RefindPlus (RefindPlus plus a menu-timeout fix) ends at the tag
   `c-chasm-final` and lives on the `refindplus` branch. [`FORK.md`](FORK.md) explains the split.
 
+<p align="center">
+  <img src="docs/assets/screenshots/menu.png" alt="Chasm's menu in its built-in theme: Linux, Windows and an unknown loader, the tools row (About, Restart, Shutdown, Exit) and the selected entry's title" width="49%">
+  <img src="docs/assets/screenshots/about.png" alt="Chasm's About screen: the emblem, version, credits, licence, firmware and screen size" width="49%">
+</p>
+<p align="center"><sub>The built-in theme and the About screen, captured in the QEMU test VM.</sub></p>
+
 ## What it does
 
 - **Menu:** manual `menuentry` stanzas with `submenuentry` blocks, scanned loaders (Windows, UKIs,
   Linux kernels with their initrds, other EFI programs), Boot Loader Specification entries, the
-  tools row (shell, gdisk, memtest, reboot, shutdown, firmware, exit), `timeout` and
+  tools row (shell, gdisk, memtest, reboot, shutdown, firmware, about, exit), `timeout` and
   `default_selection` (including `+` for the last booted entry), keyboard, mouse and touch.
 - **Looks:** rEFInd/RefindPlus themes: banner, selection images, PNG font, icons, HiDPI scaling.
+  Whatever a theme leaves out (or everything, with no theme at all) comes from Chasm's built-in
+  theme: its own icons, selection, pointer and a proportional font (Saira), on a dark background.
+- **About screen:** the `about` tool (or `A`) shows Chasm's emblem, version, credits, licence,
+  and the firmware and screen it is running on; any key or click goes back.
 - **Windows:** started through the firmware (`BootNext`), so the TPM measurements match a native
   boot and BitLocker and attestation see no extra boot application.
 - **Legacy BIOS machines:** its own stage 1 in the MBR and OpenDuet as stage 2 (see NixOS below).
@@ -84,7 +94,8 @@ don't report problems with Chasm to them.
 
 ## Layout
 
-`chasm-core` (`no_std`, all the logic, host-tested, `#![forbid(unsafe_code)]`), `chasm` (the
+`chasm-core` (`no_std`, all the logic, host-tested, `#![forbid(unsafe_code)]`; its `builtin/`
+folder holds the built-in theme's SVG sources, the PNGs compiled in and `render.sh`), `chasm` (the
 `x86_64-unknown-uefi` program), `chasm-snapshots` (btrfs snapshot boots, [`SNAPSHOTS.md`](SNAPSHOTS.md)),
 `bios` (stage 1 for legacy BIOS machines), `payload` (test loaders), `vm` (QEMU + OVMF test
 harness), `nix` (package, NixOS module and tests). Plan, test seams and status: [`PLAN.md`](PLAN.md).
