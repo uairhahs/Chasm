@@ -62,7 +62,7 @@ fn main() -> Status {
 }
 
 fn run() -> Result<(), String> {
-    let dir = own_dir().ok_or("cannot find chasm's own directory")?;
+    let dir = own_dir().ok_or("cannot find Chasm's own directory")?;
     let image_fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?;
     let mut fs = FileSystem::new(image_fs);
     keep_previous_log(&mut fs, &dir);
@@ -618,7 +618,7 @@ fn join(dir: &str, path: &str) -> String {
 fn load_config(fs: &mut FileSystem, dir: &str) -> Result<Config, String> {
     let text = read_text(fs, &join(dir, "config.conf"))
         .or_else(|| read_text(fs, &join(dir, "refind.conf")))
-        .ok_or("no config.conf next to chasm")?;
+        .ok_or("no config.conf next to Chasm")?;
     Ok(config::parse(&text, &mut |path| {
         read_text(fs, &join(dir, path))
     }))
@@ -677,9 +677,11 @@ fn set_boot_next(
     // As when starting directly: the named volume first, then chasm's own
     // (RefindPlus falls back to its own volume when the named one lacks
     // the loader).
+    let own = firmware_boot::own_volume();
     let mut tried = Vec::new();
-    for volume in named.into_iter().chain(firmware_boot::own_volume()) {
-        match firmware_boot::prepare(volume, &loader, &config.entries[i].title) {
+    for volume in named.into_iter().chain(own) {
+        let open = (Some(volume) == own).then_some(&mut *fs);
+        match firmware_boot::prepare(volume, open, &loader, &config.entries[i].title) {
             Ok(firmware_boot::Prepared { line, created }) => {
                 notes.extend(tried);
                 notes.push(line);
@@ -912,10 +914,10 @@ fn start(
                             return start_with(image, boot.options.as_deref())
                                 .map_err(|e| format!("start {loader}: {e}"));
                         }
-                        Err(e) => notes.push(format!("{e}; trying chasm's own volume")),
+                        Err(e) => notes.push(format!("{e}; trying Chasm's own volume")),
                     },
                     None => notes.push(format!(
-                        "no volume matches {:?}; using chasm's own",
+                        "no volume matches {:?}; using Chasm's own",
                         boot.volume
                     )),
                 }

@@ -1,9 +1,9 @@
-# chasm (Rust): road to full parity
+# Chasm (Rust): road to full parity
 
 The same three stages the author used for an earlier Rust port:
 
-1. **Parity.** Everything RefindPlus does on a UEFI PC, chasm (Rust) does too,
-   checked by tests. Where RefindPlus has a bug, chasm (Rust) behaves the way
+1. **Parity.** Everything RefindPlus does on a UEFI PC, Chasm (Rust) does too,
+   checked by tests. Where RefindPlus has a bug, Chasm (Rust) behaves the way
    the docs say and the difference is written down.
 2. **Modularisation.** Once the behaviour is pinned by tests, split the code
    into crates along the seams the parity work exposed (config, scanning,
@@ -16,11 +16,11 @@ The same three stages the author used for an earlier Rust port:
 
 - Test first (the `tdd` skill), through the seams in `PLAN.md`.
 - **Differential VM tests** wherever the behaviour is visible from outside:
-  the same ESP, config and input go to RefindPlus (the C chasm) and to
-  chasm (Rust), and the tests compare what each one boots, stores or draws.
+  the same ESP, config and input go to RefindPlus (the C Chasm) and to
+  Chasm (Rust), and the tests compare what each one boots, stores or draws.
   This is how the countdown, `PreviousBoot` and `volume` parity were checked.
 - Every RefindPlus config token is **accepted**: a config written for
-  RefindPlus never makes chasm (Rust) fail. Tokens that have no effect on a
+  RefindPlus never makes Chasm (Rust) fail. Tokens that have no effect on a
   PC are accepted and logged, not silently dropped.
 - Scope is x86_64 UEFI PCs, which the VM (QEMU + OVMF) can test. Two groups
   are accepted but have no effect, because there is no hardware to test them
@@ -29,7 +29,7 @@ The same three stages the author used for an earlier Rust port:
   - **Legacy BIOS (CSM) booting:** `scanfor hdbios,biosexternal,cd`,
     `uefi_deep_legacy_scan`, `disable_legacy_sync`.
 - Filesystem drivers (ext4, btrfs, ...), `gptsync` and the MOK tools stay
-  separate EFI programs, as with RefindPlus; chasm (Rust) loads and starts
+  separate EFI programs, as with RefindPlus; Chasm (Rust) loads and starts
   them, it doesn't reimplement them.
 
 ## Checklist
@@ -49,7 +49,7 @@ The same three stages the author used for an earlier Rust port:
       `initrd`, `graphics`, `volume`. **Differs from RefindPlus on purpose:**
       RefindPlus copies the entry before storing its `options`, so a submenu
       loses them (the sample config's "fallback initramfs" entry would boot
-      without `root=`); chasm follows the docs and starts from the whole entry
+      without `root=`); Chasm follows the docs and starts from the whole entry
 - [ ] `graphics` read; its effect comes with `use_graphics_for` below
 - [ ] Token aliases (`renderer_text`/`text_renderer`, `don't_scan_*`,
       `disable_bootlogo*` for `disable_exitlogo*`, ...) applied like their main name
@@ -121,13 +121,13 @@ The same three stages the author used for an earlier Rust port:
 - [x] `PreviousBoot` in `vars\` or NVRAM (`use_nvram`), Secure Boot via firmware
 - [ ] `log_level` log file in RefindPlus's place and format
 - [ ] `write_systemd_vars` (`LoaderDevicePartUUID`)
-- [ ] Shim/MOK: loaders signed with a MOK key start when chasm runs under shim
+- [ ] Shim/MOK: loaders signed with a MOK key start when Chasm runs under shim
 - [ ] `ransom_drives`, `unicode_collation`
 - [ ] `badram_tag_list`, `badram_tag_mode`, `badram_tag_wide`
 - [ ] `supply_nvme`
 - [x] `sync_trust`: start a loader by setting `BootNext` and rebooting, so
       the firmware starts it directly (see Windows below); `verify` is read
-      but chasm doesn't ask yet
+      but Chasm doesn't ask yet
 - [x] Connect every driver to every controller at start-up, as RefindPlus
       always does (`ConnectAllDriversToAllControllers`); on a firmware's
       fast start-up path, disks other than the boot disk were invisible
@@ -151,52 +151,52 @@ Done after the parity areas they build on; each follows the same rules
 
 ### Windows boots that look native to the TPM
 
-Goal: booting Windows through chasm is indistinguishable, to BitLocker,
+Goal: booting Windows through Chasm is indistinguishable, to BitLocker,
 Windows' measured-boot attestation and kernel anti-cheat, from the firmware
 starting Windows Boot Manager itself.
 
-Why chain-loading isn't enough: when chasm starts `bootmgfw.efi` itself,
-the TPM measures chasm into PCR 4 and the key that verified it into PCR 7,
+Why chain-loading isn't enough: when Chasm starts `bootmgfw.efi` itself,
+the TPM measures Chasm into PCR 4 and the key that verified it into PCR 7,
 and the measured-boot log shows a non-Microsoft boot application before
 Windows. BitLocker then can't use PCR 7 binding (it falls back to a profile
-that includes PCR 4, so any chasm update asks for the recovery key), and
+that includes PCR 4, so any Chasm update asks for the recovery key), and
 attestation sees an unusual boot chain.
 
 - [x] Windows entries start by `BootNext` + reset (RefindPlus's
-      `sync_trust windows`, on by default for Windows in chasm; documented
+      `sync_trust windows`, on by default for Windows in Chasm; documented
       difference; `sync_trust none` turns it off). After the reset the
       firmware starts Windows Boot Manager directly and the TPM starts
       fresh. Cost: one extra firmware start-up. If anything fails (no GPT
-      partition, loader missing, variable write refused), chasm logs why and
+      partition, loader missing, variable write refused), Chasm logs why and
       starts the loader itself, so Windows still boots.
 - [x] Reuse the firmware's existing `Boot####` for the loader (partition
       GUID and file path match, ignoring case and slashes); create one only
       when none exists, and remove it on the next start if it is still
-      exactly what chasm wrote. Firmware based on edk2 (OVMF at least)
+      exactly what Chasm wrote. Firmware based on edk2 (OVMF at least)
       deletes such entries by itself at the next start, because they aren't
       in `BootOrder`.
 - [ ] Created entries in short form (`HD(...)/File`) as Windows writes its
       own, instead of the volume's full device path
-- [x] chasm writes nothing Windows reads besides `BootNext` and, only when
+- [x] Chasm writes nothing Windows reads besides `BootNext` and, only when
       the firmware has no entry for the loader, one temporary `Boot####`:
       no Secure Boot variables, no changes to Windows Boot Manager or its
       BCD, no protocols left installed.
 - [x] **VM proof** (`vm/tests/measured_boot.rs`): Secure Boot on, a
       software TPM (swtpm, built with Nix), and the stand-in for Windows
       Boot Manager signed by a second db key, as Windows is by Microsoft's
-      while chasm is by the owner's. SHA-256 PCRs 0-7 after chasm starts it
+      while Chasm is by the owner's. SHA-256 PCRs 0-7 after Chasm starts it
       through `BootNext` are **identical** to the firmware starting it
-      directly. Chain-loading it from chasm changes **PCR 4** (chasm
-      measured as a boot application) and **PCR 7** (chasm's signing key
+      directly. Chain-loading it from Chasm changes **PCR 4** (Chasm
+      measured as a boot application) and **PCR 7** (Chasm's signing key
       recorded as an authority), the two BitLocker and attestation use.
 
 What this can't promise: anti-cheat vendors don't publish their checks.
-chasm can only make the boot chain identical to a native one, and prove
+Chasm can only make the boot chain identical to a native one, and prove
 that with the PCRs.
 
 ### NixOS
 
-Goal: chasm can be the boot manager of a NixOS machine, with every
+Goal: Chasm can be the boot manager of a NixOS machine, with every
 generation bootable and `nixos-rebuild`, `bootctl` and
 `systemctl reboot --boot-loader-entry=` working.
 
@@ -214,7 +214,7 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       `LoaderEntryOneShot`, read `LoaderEntryDefault` and
       `LoaderConfigTimeout(OneShot)`
 - [ ] A NixOS module in a flake in this repo (`boot.loader.chasm`, using
-      NixOS's `boot.loader.external`): installs and signs chasm and writes
+      NixOS's `boot.loader.external`): installs and signs Chasm and writes
       the entries, without systemd-boot
 - [ ] VM test: a NixOS system built with the module boots in the harness,
       and so does its previous generation

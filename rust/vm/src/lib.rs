@@ -129,6 +129,9 @@ impl Drop for Scratch {
 #[derive(Default)]
 pub struct Esp {
     files: Vec<(String, Vec<u8>)>,
+    /// Partition GUID when the ESP is a GPT disk rather than a bare FAT
+    /// image (real machines have GPT; the firmware then reports a GUID).
+    gpt: Option<String>,
 }
 
 impl Esp {
@@ -156,9 +159,24 @@ impl Esp {
     }
 
     /// Write a 64 MiB FAT image holding the files.
+    /// Make the ESP a GPT disk whose one partition (an EFI System
+    /// Partition) has `part_guid`, as on a real machine.
+    #[must_use]
+    pub fn gpt(mut self, part_guid: &str) -> Self {
+        self.gpt = Some(part_guid.to_owned());
+        self
+    }
+
     fn image(&self, scratch: &Scratch) -> PathBuf {
         let img = scratch.path().join("esp.img");
-        self.fat(&img, &scratch.path().join("staged"), None);
+        match &self.gpt {
+            None => self.fat(&img, &scratch.path().join("staged"), None),
+            Some(guid) => {
+                let fat = scratch.path().join("esp.fat");
+                self.fat(&fat, &scratch.path().join("staged"), None);
+                gpt_disk(&fat, &img, guid, ESP_TYPE, "EFI system partition");
+            }
+        }
         img
     }
 
@@ -169,33 +187,15 @@ impl Esp {
     /// # Panics
     /// If the disk tools fail.
     pub fn data_disk(&self, scratch: &Scratch, part_guid: &str, part_name: &str, label: &str) {
-        use std::io::{Seek, SeekFrom, Write};
-        const MIB: u64 = 1 << 20;
         let fat = scratch.path().join("data.fat");
         self.fat(&fat, &scratch.path().join("staged-data"), Some(label));
-        let disk = scratch.path().join("data.img");
-        run(Command::new("truncate").args(["-s", "66M"]).arg(&disk));
-        let script = format!(
-            // A fixed disk GUID: the GPT header is measured into PCR 5.
-            "label: gpt\nlabel-id: 6B1C2E5A-7F31-4C8B-9D2E-0A4B5C6D7E8F\nstart=2048, size={}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, uuid={part_guid}, name=\"{part_name}\"\n",
-            64 * MIB / 512
+        gpt_disk(
+            &fat,
+            &scratch.path().join("data.img"),
+            part_guid,
+            BASIC_DATA_TYPE,
+            part_name,
         );
-        let mut sfdisk = Command::new("sfdisk")
-            .args(["--quiet", "--no-reread", "--no-tell-kernel"])
-            .arg(&disk)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("sfdisk");
-        sfdisk
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(script.as_bytes())
-            .unwrap();
-        assert!(sfdisk.wait().unwrap().success(), "sfdisk failed");
-        let mut out = std::fs::OpenOptions::new().write(true).open(&disk).unwrap();
-        out.seek(SeekFrom::Start(MIB)).unwrap();
-        out.write_all(&std::fs::read(&fat).unwrap()).unwrap();
     }
 
     fn fat(&self, img: &Path, staged: &Path, label: Option<&str>) {
@@ -249,13 +249,51 @@ fn run(cmd: &mut Command) {
 /// If mtools fails for a reason other than a missing file.
 #[must_use]
 pub fn read_from_image(img: &Path, path: &str) -> Option<Vec<u8>> {
-    let out = Command::new("mtype")
-        .arg("-i")
-        .arg(img)
-        .arg(format!("::/{path}"))
-        .output()
+    // A bare FAT image, or a GPT disk with its partition at 1 MiB.
+    [img.display().to_string(), format!("{}@@1M", img.display())]
+        .into_iter()
+        .find_map(|image| {
+            let out = Command::new("mtype")
+                .arg("-i")
+                .arg(image)
+                .arg(format!("::/{path}"))
+                .output()
+                .unwrap();
+            out.status.success().then_some(out.stdout)
+        })
+}
+
+const ESP_TYPE: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
+const BASIC_DATA_TYPE: &str = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
+
+/// Write `disk`: GPT with one 64 MiB partition (`part_type`, `part_guid`,
+/// `part_name`) at 1 MiB holding the FAT image `fat`.
+fn gpt_disk(fat: &Path, disk: &Path, part_guid: &str, part_type: &str, part_name: &str) {
+    use std::io::{Seek, SeekFrom, Write};
+    const MIB: u64 = 1 << 20;
+    let _ = std::fs::remove_file(disk);
+    run(Command::new("truncate").args(["-s", "66M"]).arg(disk));
+    let script = format!(
+        // A fixed disk GUID: the GPT header is measured into PCR 5.
+        "label: gpt\nlabel-id: 6B1C2E5A-7F31-4C8B-9D2E-0A4B5C6D7E8F\nstart=2048, size={}, type={part_type}, uuid={part_guid}, name=\"{part_name}\"\n",
+        64 * MIB / 512
+    );
+    let mut sfdisk = Command::new("sfdisk")
+        .args(["--quiet", "--no-reread", "--no-tell-kernel"])
+        .arg(disk)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sfdisk");
+    sfdisk
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
         .unwrap();
-    out.status.success().then_some(out.stdout)
+    assert!(sfdisk.wait().unwrap().success(), "sfdisk failed");
+    let mut out = std::fs::OpenOptions::new().write(true).open(disk).unwrap();
+    out.seek(SeekFrom::Start(MIB)).unwrap();
+    out.write_all(&std::fs::read(fat).unwrap()).unwrap();
 }
 
 /// How to start the VM.

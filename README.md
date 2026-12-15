@@ -1,10 +1,10 @@
 > [!IMPORTANT]
-> **chasm**: a personal, AI-assisted fork of RefindPlus, not affiliated with the RefindPlus or rEFInd projects.
+> **Chasm**: a personal, AI-assisted fork of RefindPlus, not affiliated with the RefindPlus or rEFInd projects.
 > Branch `chasm` holds two things; see [CHASM.md](CHASM.md):
 >
-> - **chasm (Rust)** in [`rust/`](rust/): a small boot manager written from scratch in Rust for my own setup.
+> - **Chasm (Rust)** in [`rust/`](rust/): a small boot manager written from scratch in Rust for my own setup.
 >   It reads RefindPlus's `config.conf`, theme and last-boot file, and is what I boot day to day.
-> - **chasm (C)**: RefindPlus with a fix for the menu timeout under idle pointer reports, kept as the
+> - **Chasm (C)**: RefindPlus with a fix for the menu timeout under idle pointer reports, kept as the
 >   reference implementation and fallback.
 >
 > Everything below is upstream's README.

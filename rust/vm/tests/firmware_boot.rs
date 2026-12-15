@@ -159,7 +159,7 @@ fn an_entry_changed_since_chasm_created_it_is_left_alone() {
     let log = log(&scratch);
     assert!(
         log.lines()
-            .any(|l| l == "note: Boot0009 changed since chasm created it; left alone"),
+            .any(|l| l == "note: Boot0009 changed since Chasm created it; left alone"),
         "{log}"
     );
 }
@@ -261,4 +261,36 @@ fn sync_trust_none_starts_windows_directly() {
         "{serial}"
     );
     assert!(!log(&scratch).contains("BootNext"), "{}", log(&scratch));
+}
+
+/// As on a real machine: Windows Boot Manager sits on the ESP next to
+/// chasm, which is a GPT partition, and the entry's `volume` names a
+/// partition that doesn't hold it. chasm has its own volume open to read
+/// its config, so it must not need to open it again exclusively.
+#[test]
+fn windows_on_chasms_own_gpt_esp_is_started_by_the_firmware() {
+    const ESP_GUID: &str = "CC8CED51-1A2B-4C3D-8E9F-001122334455";
+    let scratch = Scratch::new("bootnext-own-esp");
+    Esp::new().data_disk(&scratch, GUID, "Basic data partition", "WINDATA");
+    let esp = Esp::new()
+        .gpt(ESP_GUID)
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .copy("EFI/Microsoft/Boot/bootmgfw.efi", &efi("chasm-payload"))
+        .file("EFI/BOOT/config.conf", config(""));
+    let mut vm = Vm::boot(&scratch, &esp, resets());
+    let line = vm.wait_for(STARTED, Duration::from_secs(60));
+    vm.wait_exit(Duration::from_secs(10));
+    let serial = vm.serial();
+    assert!(line.is_some_and(|l| l.contains(LOADER)), "{serial}");
+    let log = log(&scratch);
+    assert!(
+        log.lines().any(|l| l.starts_with("note: BootNext Boot")),
+        "{log}"
+    );
+    assert!(
+        after_menu(&serial)
+            .iter()
+            .any(|l| l.contains("BdsDxe") && l.contains("Windows 11")),
+        "{serial}"
+    );
 }

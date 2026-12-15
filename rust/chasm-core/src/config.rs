@@ -205,7 +205,7 @@ impl Config {
     pub fn ignored_lines(&self) -> impl Iterator<Item = String> + '_ {
         self.ignored.iter().map(|(token, why)| {
             let why = match why {
-                Ignored::NotYet => "is not supported by chasm yet",
+                Ignored::NotYet => "is not supported by Chasm yet",
                 Ignored::NoEffect => "has no effect on a UEFI PC (Mac or legacy BIOS only)",
                 Ignored::Unknown => "is not a RefindPlus setting",
                 Ignored::Misplaced => "is ignored where it appears (stanza-only setting)",
@@ -282,8 +282,8 @@ impl Tool {
             Self::Reboot => "System Restart",
             Self::Shutdown => "System Shutdown",
             Self::Firmware => "Firmware Reboot",
-            Self::About => "About chasm",
-            Self::Exit => "Exit chasm",
+            Self::About => "About Chasm",
+            Self::Exit => "Exit Chasm",
         }
     }
 

@@ -1,10 +1,10 @@
-# chasm
+# Chasm
 
 **A personal fork of [RefindPlus](https://github.com/RefindPlusRepo/RefindPlus), built for my own
 machines. Its changes were developed with AI assistance (Claude, Anthropic) and reviewed by me.**
 
 - Not affiliated with, endorsed by or supported by the RefindPlus or rEFInd projects. Please don't
-  report problems with chasm builds to them.
+  report problems with Chasm builds to them.
 - No support, no release schedule, no warranty (see the GPL). If you're not me, use upstream
   RefindPlus.
 - Licence: GPL-3.0-or-later, as upstream (see `LICENSE.txt`, `COPYING.txt`). Upstream copyright
@@ -12,9 +12,9 @@ machines. Its changes were developed with AI assistance (Claude, Anthropic) and 
 
 This branch holds two boot managers:
 
-- **chasm (Rust)**, in [`rust/`](rust/): a rewrite from scratch, covering only what my own setup uses.
-  It is my default boot manager. See [chasm (Rust)](#chasm-rust) below.
-- **chasm (C)**: RefindPlus plus the small changes listed under [Changes from upstream](#changes-from-upstream),
+- **Chasm (Rust)**, in [`rust/`](rust/): a rewrite from scratch, covering only what my own setup uses.
+  It is my default boot manager. See [Chasm (Rust)](#chasm-rust) below.
+- **Chasm (C)**: RefindPlus plus the small changes listed under [Changes from upstream](#changes-from-upstream),
   kept as the reference the Rust version is tested against and as a fallback boot entry.
 
 ## Versioning
@@ -52,7 +52,7 @@ to build, signing off. Binaries are signed locally with my own Secure Boot keys.
 The commit-to-branch lookup took `origin/HEAD -> origin/chasm` as a branch name when the fork's
 default branch contains the commit; the alias line is now skipped.
 
-## chasm (Rust)
+## Chasm (Rust)
 
 A UEFI boot manager in Rust (`rust/`), written test-first with AI assistance. It is a drop-in for
 the subset of RefindPlus I use: put `chasm_x64.efi` next to RefindPlus in `EFI/refind/` and it
@@ -64,7 +64,7 @@ name, `ostype`); `timeout` and `default_selection` (including `+` for the last b
 graphical menu with banner, selection images, PNG font and icons; `showtools` (shell, gdisk,
 memtest, reboot, shutdown, firmware, exit); keyboard, mouse (`enable_mouse`, `mouse_size`,
 `mouse_speed`) and touch (`enable_touch`); `resolution`; Secure Boot (firmware verifies whatever
-chasm loads). **Not supported:** auto-scanning, Mac and legacy BIOS support, filesystem drivers,
+Chasm loads). **Not supported:** auto-scanning, Mac and legacy BIOS support, filesystem drivers,
 the config editor, and anything else not listed.
 
 **Behaviour that differs from RefindPlus:**
@@ -77,9 +77,9 @@ the config editor, and anything else not listed.
   to flash.
 - Only what changed is redrawn (selection, countdown, pointer), and theme images are scaled once.
 - No text is printed over the menu; firmware consoles may draw it over the graphics. Instead,
-  `chasm.log` is written next to chasm before each start: graphics outputs and modes, screen
+  `chasm.log` is written next to Chasm before each start: graphics outputs and modes, screen
   updates, pointer reports per poll, special keys, what stopped the countdown, screenshots.
-- F10 saves a screenshot read back from the screen as `screenshot_NNN.bmp` next to chasm; a camera
+- F10 saves a screenshot read back from the screen as `screenshot_NNN.bmp` next to Chasm; a camera
   icon shows in the top-right corner for 1.5 s.
 - Tools whose program isn't installed are hidden.
 - `volume UUID <guid>` matches the GUID (RefindPlus reads the word `UUID` and falls back to its own
@@ -101,7 +101,7 @@ cargo build --release --target x86_64-unknown-uefi -p chasm
 
 **Test:** `cargo test` in `rust/` runs the host tests and the VM tests. The VM tests need QEMU with
 OVMF, mtools and `nix-build` (to build EDK2's USB mouse driver, which OVMF doesn't ship). Parity
-tests run the same scenarios on stock RefindPlus and chasm (C) when `CHASM_STOCK_EFI` and
+tests run the same scenarios on stock RefindPlus and Chasm (C) when `CHASM_STOCK_EFI` and
 `CHASM_C_EFI` point at those binaries, and skip otherwise. Lints: `cargo clippy` (pedantic) for the
 host crates and for `--target x86_64-unknown-uefi`.
 

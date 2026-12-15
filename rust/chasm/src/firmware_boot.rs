@@ -38,15 +38,28 @@ pub struct Prepared {
 
 /// Set `BootNext` to the entry that starts `loader` on `volume`, creating
 /// one (described as `title`) when the firmware has none.
-pub fn prepare(volume: Handle, loader: &str, title: &str) -> Result<Prepared, String> {
+///
+/// `open` is chasm's own file system when `volume` is the volume chasm was
+/// loaded from: chasm holds that one open, so opening it again exclusively
+/// is refused (`ACCESS_DENIED`).
+pub fn prepare(
+    volume: Handle,
+    open: Option<&mut FileSystem>,
+    loader: &str,
+    title: &str,
+) -> Result<Prepared, String> {
     let guid = crate::disks::part_guid(volume).ok_or("the volume has no GPT partition GUID")?;
     let name = CString16::try_from(loader).map_err(|_| "bad loader path")?;
-    let sfs = boot::open_protocol_exclusive::<SimpleFileSystem>(volume)
-        .map_err(|e| format!("volume: {e}"))?;
-    if !FileSystem::new(sfs)
-        .try_exists(name.as_ref())
-        .unwrap_or(false)
-    {
+    let exists = if let Some(fs) = open {
+        fs.try_exists(name.as_ref()).unwrap_or(false)
+    } else {
+        let sfs = boot::open_protocol_exclusive::<SimpleFileSystem>(volume)
+            .map_err(|e| format!("volume: {e}"))?;
+        FileSystem::new(sfs)
+            .try_exists(name.as_ref())
+            .unwrap_or(false)
+    };
+    if !exists {
         return Err(format!("{loader} is not on the volume"));
     }
     let entries = boot_entries();
@@ -88,7 +101,7 @@ pub fn remove_created(number: u16, bytes: &[u8]) -> String {
                 Err(e) => format!("cannot remove {name}: {e}"),
             }
         }
-        Ok(_) => format!("{name} changed since chasm created it; left alone"),
+        Ok(_) => format!("{name} changed since Chasm created it; left alone"),
         Err(e) if e.status() == uefi::Status::NOT_FOUND => format!("{name} is already gone"),
         Err(e) => format!("cannot read {name}: {e}"),
     }

@@ -161,7 +161,7 @@ fn ignored_tokens_read_as_log_lines() {
         lines,
         [
             "config: csr_values has no effect on a UEFI PC (Mac or legacy BIOS only)",
-            "config: scan_delay is not supported by chasm yet",
+            "config: scan_delay is not supported by Chasm yet",
             "config: frobnicate is not a RefindPlus setting",
         ]
     );

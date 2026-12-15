@@ -240,7 +240,7 @@ fn the_log_lists_config_settings_that_had_no_effect() {
         .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
     for line in [
         "note: config: csr_values has no effect on a UEFI PC (Mac or legacy BIOS only)",
-        "note: config: scan_delay is not supported by chasm yet",
+        "note: config: scan_delay is not supported by Chasm yet",
         "note: config: frobnicate is not a RefindPlus setting",
     ] {
         assert!(log.lines().any(|l| l == line), "{line}\n{log}");

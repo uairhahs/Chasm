@@ -78,6 +78,6 @@ fn tools_have_refindplus_titles() {
     assert_eq!(Tool::Reboot.title(), "System Restart");
     assert_eq!(Tool::Shutdown.title(), "System Shutdown");
     assert_eq!(Tool::Firmware.title(), "Firmware Reboot");
-    assert_eq!(Tool::About.title(), "About chasm");
-    assert_eq!(Tool::Exit.title(), "Exit chasm");
+    assert_eq!(Tool::About.title(), "About Chasm");
+    assert_eq!(Tool::Exit.title(), "Exit Chasm");
 }
