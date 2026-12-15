@@ -125,8 +125,12 @@ The same three stages the author used for an earlier Rust port:
 - [ ] `ransom_drives`, `unicode_collation`
 - [ ] `badram_tag_list`, `badram_tag_mode`, `badram_tag_wide`
 - [ ] `supply_nvme`
-- [ ] `sync_trust`: start a loader by setting `BootNext` and rebooting, so
-      the firmware starts it directly (see Windows below)
+- [x] `sync_trust`: start a loader by setting `BootNext` and rebooting, so
+      the firmware starts it directly (see Windows below); `verify` is read
+      but chasm doesn't ask yet
+- [x] Connect every driver to every controller at start-up, as RefindPlus
+      always does (`ConnectAllDriversToAllControllers`); on a firmware's
+      fast start-up path, disks other than the boot disk were invisible
 
 ### Accepted, no effect (Mac-only)
 
@@ -158,21 +162,33 @@ Windows. BitLocker then can't use PCR 7 binding (it falls back to a profile
 that includes PCR 4, so any chasm update asks for the recovery key), and
 attestation sees an unusual boot chain.
 
-- [ ] Windows entries start by `BootNext` + reset (RefindPlus's
+- [x] Windows entries start by `BootNext` + reset (RefindPlus's
       `sync_trust windows`, on by default for Windows in chasm; documented
-      difference). After the reset the firmware starts Windows Boot Manager
-      directly and the TPM starts fresh, so PCRs and the event log match a
-      native boot. Cost: one extra firmware start-up.
-- [ ] Reuse the firmware's existing `Boot####` for the loader (match its
-      device path); create one only when none exists, and remove it again
-      on the next chasm start, so NVRAM is left as it was.
-- [ ] chasm writes nothing Windows reads: no Secure Boot variables, no
-      changes to Windows Boot Manager or its BCD, no protocols left
-      installed.
-- [ ] VM proof with a software TPM (swtpm, built with Nix by the harness):
-      PCR 0-7 and the event log after "firmware starts Windows Boot Manager"
-      equal those after "chasm starts it via BootNext", with Secure Boot on.
-      The payload reads the PCRs through `EFI_TCG2_PROTOCOL`.
+      difference; `sync_trust none` turns it off). After the reset the
+      firmware starts Windows Boot Manager directly and the TPM starts
+      fresh. Cost: one extra firmware start-up. If anything fails (no GPT
+      partition, loader missing, variable write refused), chasm logs why and
+      starts the loader itself, so Windows still boots.
+- [x] Reuse the firmware's existing `Boot####` for the loader (partition
+      GUID and file path match, ignoring case and slashes); create one only
+      when none exists, and remove it on the next start if it is still
+      exactly what chasm wrote. Firmware based on edk2 (OVMF at least)
+      deletes such entries by itself at the next start, because they aren't
+      in `BootOrder`.
+- [ ] Created entries in short form (`HD(...)/File`) as Windows writes its
+      own, instead of the volume's full device path
+- [x] chasm writes nothing Windows reads besides `BootNext` and, only when
+      the firmware has no entry for the loader, one temporary `Boot####`:
+      no Secure Boot variables, no changes to Windows Boot Manager or its
+      BCD, no protocols left installed.
+- [x] **VM proof** (`vm/tests/measured_boot.rs`): Secure Boot on, a
+      software TPM (swtpm, built with Nix), and the stand-in for Windows
+      Boot Manager signed by a second db key, as Windows is by Microsoft's
+      while chasm is by the owner's. SHA-256 PCRs 0-7 after chasm starts it
+      through `BootNext` are **identical** to the firmware starting it
+      directly. Chain-loading it from chasm changes **PCR 4** (chasm
+      measured as a boot application) and **PCR 7** (chasm's signing key
+      recorded as an authority), the two BitLocker and attestation use.
 
 What this can't promise: anti-cheat vendors don't publish their checks.
 chasm can only make the boot chain identical to a native one, and prove

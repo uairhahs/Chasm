@@ -176,7 +176,8 @@ impl Esp {
         let disk = scratch.path().join("data.img");
         run(Command::new("truncate").args(["-s", "66M"]).arg(&disk));
         let script = format!(
-            "label: gpt\nstart=2048, size={}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, uuid={part_guid}, name=\"{part_name}\"\n",
+            // A fixed disk GUID: the GPT header is measured into PCR 5.
+            "label: gpt\nlabel-id: 6B1C2E5A-7F31-4C8B-9D2E-0A4B5C6D7E8F\nstart=2048, size={}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, uuid={part_guid}, name=\"{part_name}\"\n",
             64 * MIB / 512
         );
         let mut sfdisk = Command::new("sfdisk")
@@ -258,6 +259,8 @@ pub fn read_from_image(img: &Path, path: &str) -> Option<Vec<u8>> {
 }
 
 /// How to start the VM.
+// Independent switches for one VM; a bool each reads best at call sites.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Default)]
 pub struct Options {
     /// Attach a USB mouse (relative pointer).
@@ -268,6 +271,16 @@ pub struct Options {
     pub secure_boot: bool,
     /// Screen resolution offered to the firmware (EDID); QEMU's default otherwise.
     pub resolution: Option<(u32, u32)>,
+    /// Let a firmware reset restart the VM (NVRAM kept) instead of ending QEMU.
+    pub allow_reset: bool,
+    /// Keep the NVRAM (`vars.fd`) a previous boot in the same scratch left.
+    pub keep_vars: bool,
+    /// Attach a software TPM 2.0 (swtpm, built with Nix); its state stays
+    /// in `scratch` across `reboot`.
+    pub tpm: bool,
+    /// Give QEMU no boot order. With one, OVMF deletes every `Boot####`
+    /// entry QEMU doesn't list at each start, which real firmware doesn't.
+    pub keep_boot_entries: bool,
 }
 
 /// A running VM.
@@ -275,6 +288,7 @@ pub struct Vm {
     child: Child,
     serial: Arc<Mutex<String>>,
     qmp: Option<UnixStream>,
+    tpm: Option<Child>,
     /// The ESP image, for reading what chasm wrote.
     pub esp: PathBuf,
 }
@@ -298,15 +312,7 @@ impl Vm {
     #[must_use]
     pub fn reboot(scratch: &Scratch, options: Options) -> Self {
         let img = scratch.path().join("esp.img");
-        let vars = scratch.path().join("vars.fd");
-        std::fs::copy(firmware("edk2-i386-vars.fd"), &vars).unwrap();
-        // Copied from the read-only Nix store: make it writable for the firmware.
-        let mut perms = std::fs::metadata(&vars).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
-        std::fs::set_permissions(&vars, perms).unwrap();
-        if options.secure_boot {
-            enroll(&vars);
-        }
+        let vars = nvram(scratch, options);
         let code = firmware(if options.secure_boot {
             "edk2-x86_64-secure-code.fd"
         } else {
@@ -324,7 +330,6 @@ impl Vm {
             "-display",
             "none",
         ])
-        .args(["-global", "driver=cfi.pflash01,property=secure,value=on"])
         .arg("-drive")
         .arg(format!(
             "if=pflash,format=raw,unit=0,readonly=on,file={}",
@@ -337,7 +342,12 @@ impl Vm {
         ))
         .arg("-drive")
         .arg(format!("if=none,id=esp,format=raw,file={}", img.display()))
-        .args(["-device", "virtio-blk-pci,drive=esp,bootindex=0"]);
+        .arg("-device")
+        .arg(if options.keep_boot_entries {
+            "virtio-blk-pci,drive=esp".to_owned()
+        } else {
+            "virtio-blk-pci,drive=esp,bootindex=0".to_owned()
+        });
         let data = scratch.path().join("data.img");
         if data.exists() {
             cmd.arg("-drive")
@@ -353,12 +363,20 @@ impl Vm {
             "-device",
             "usb-kbd,bus=xhci.0",
         ])
-        .args(["-nic", "none", "-no-reboot", "-serial", "stdio"])
+        .args(["-nic", "none", "-serial", "stdio"])
         .arg("-qmp")
         .arg(format!("unix:{},server=on,wait=off", qmp_path.display()))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+        // Only the Secure Boot firmware is built for SMM; given an SMM-only
+        // flash, the other one silently keeps its variables in RAM instead.
+        if options.secure_boot {
+            cmd.args(["-global", "driver=cfi.pflash01,property=secure,value=on"]);
+        }
+        if !options.allow_reset {
+            cmd.arg("-no-reboot");
+        }
         if options.usb_mouse {
             cmd.args(["-device", "usb-mouse,bus=xhci.0"]);
         }
@@ -369,6 +387,7 @@ impl Vm {
         if options.usb_tablet {
             cmd.args(["-device", "usb-tablet,bus=xhci.0"]);
         }
+        let tpm = options.tpm.then(|| software_tpm(scratch, &mut cmd));
         let mut child = cmd.spawn().expect("start qemu");
         let serial = Arc::new(Mutex::new(String::new()));
         let mut out = child.stdout.take().unwrap();
@@ -389,6 +408,7 @@ impl Vm {
             child,
             serial,
             qmp,
+            tpm,
             esp: img,
         }
     }
@@ -483,7 +503,57 @@ impl Drop for Vm {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(tpm) = &mut self.tpm {
+            let _ = tpm.kill();
+            let _ = tpm.wait();
+        }
     }
+}
+
+/// Start swtpm for a VM in `scratch` and point `qemu` at it.
+fn software_tpm(scratch: &Scratch, qemu: &mut Command) -> Child {
+    static SWTPM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let swtpm = SWTPM.get_or_init(|| {
+        let out = Command::new("nix-build")
+            .args([
+                "<nixpkgs>",
+                "-A",
+                "swtpm",
+                "-I",
+                "nixpkgs=flake:nixpkgs",
+                "--no-out-link",
+            ])
+            .output()
+            .expect("nix-build (swtpm is built with Nix)");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        PathBuf::from(String::from_utf8(out.stdout).unwrap().trim()).join("bin/swtpm")
+    });
+    let state = scratch.path().join("tpm");
+    std::fs::create_dir_all(&state).unwrap();
+    let socket = scratch.path().join("swtpm.sock");
+    let _ = std::fs::remove_file(&socket);
+    let child = Command::new(swtpm)
+        .args(["socket", "--tpm2"])
+        .arg("--tpmstate")
+        .arg(format!("dir={}", state.display()))
+        .arg("--ctrl")
+        .arg(format!("type=unixio,path={}", socket.display()))
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start swtpm");
+    let start = Instant::now();
+    while !socket.exists() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    qemu.arg("-chardev")
+        .arg(format!("socket,id=chrtpm,path={}", socket.display()))
+        .args(["-tpmdev", "emulator,id=tpm0,chardev=chrtpm"])
+        .args(["-device", "tpm-tis,tpmdev=tpm0"]);
+    child
 }
 
 fn connect_qmp(path: &Path) -> Option<UnixStream> {
@@ -638,24 +708,39 @@ const VIRT_FIRMWARE: [&str; 5] = [
 /// If openssl fails.
 #[must_use]
 pub fn test_key() -> (PathBuf, PathBuf) {
-    static MADE: Mutex<bool> = Mutex::new(false);
+    key_pair("db", "chasm VM test key")
+}
+
+/// A second db key and certificate, standing in for an OS vendor's key
+/// (Windows Boot Manager is signed by Microsoft, not by the machine owner).
+/// Throwaway; never use it outside the VM.
+#[must_use]
+pub fn vendor_key() -> (PathBuf, PathBuf) {
+    key_pair("vendor", "chasm VM vendor key")
+}
+
+fn key_pair(name: &str, common_name: &str) -> (PathBuf, PathBuf) {
+    static MADE: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut made = MADE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = workspace().join(format!("target/vm/sb-key-{}", std::process::id()));
-    let (key, cert) = (dir.join("db.key"), dir.join("db.crt"));
-    if !*made {
+    let (key, cert) = (
+        dir.join(format!("{name}.key")),
+        dir.join(format!("{name}.crt")),
+    );
+    if !made.iter().any(|m| m == name) {
         std::fs::create_dir_all(&dir).unwrap();
         run(Command::new("openssl")
             .args([
                 "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             ])
-            .args(["-subj", "/CN=chasm VM test key/"])
+            .args(["-subj", &format!("/CN={common_name}/")])
             .arg("-keyout")
             .arg(&key)
             .arg("-out")
             .arg(&cert));
-        *made = true;
+        made.push(name.to_owned());
     }
     (key, cert)
 }
@@ -666,21 +751,34 @@ pub fn test_key() -> (PathBuf, PathBuf) {
 /// If sbsign fails.
 #[must_use]
 pub fn signed(file: &Path) -> PathBuf {
+    sign_with(file, &test_key(), "")
+}
+
+/// `file` signed with [`vendor_key`], as `vendor-<name>`.
+///
+/// # Panics
+/// If sbsign fails.
+#[must_use]
+pub fn signed_by_vendor(file: &Path) -> PathBuf {
+    sign_with(file, &vendor_key(), "vendor-")
+}
+
+fn sign_with(file: &Path, (key, cert): &(PathBuf, PathBuf), prefix: &str) -> PathBuf {
     static DONE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let mut done = DONE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (key, cert) = test_key();
-    let out = key.with_file_name(file.file_name().unwrap());
+    let name = format!("{prefix}{}", file.file_name().unwrap().to_string_lossy());
+    let out = key.with_file_name(name);
     if done.contains(&out) {
         return out;
     }
     done.push(out.clone());
     run(Command::new("sbsign")
         .arg("--key")
-        .arg(&key)
+        .arg(key)
         .arg("--cert")
-        .arg(&cert)
+        .arg(cert)
         .arg("--output")
         .arg(&out)
         .arg(file));
@@ -701,5 +799,76 @@ fn enroll(vars: &Path) {
     for flag in ["--set-pk", "--add-kek", "--add-db"] {
         cmd.arg(flag).arg(OWNER).arg(&cert);
     }
+    cmd.arg("--add-db").arg(OWNER).arg(vendor_key().1);
     run(cmd.args(["--secure-boot", "--no-microsoft"]));
+}
+
+/// The VM's NVRAM, `vars.fd` in `scratch`: fresh from the template (with
+/// the test Secure Boot keys enrolled when asked) unless `keep_vars`.
+fn nvram(scratch: &Scratch, options: Options) -> PathBuf {
+    let vars = scratch.path().join("vars.fd");
+    if !(options.keep_vars && vars.exists()) {
+        std::fs::copy(firmware("edk2-i386-vars.fd"), &vars).unwrap();
+        // Copied from the read-only Nix store: make it writable for the firmware.
+        let mut perms = std::fs::metadata(&vars).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
+        std::fs::set_permissions(&vars, perms).unwrap();
+        if options.secure_boot {
+            enroll(&vars);
+        }
+    }
+    vars
+}
+
+/// UEFI's global variable GUID (`EFI_GLOBAL_VARIABLE`).
+const GLOBAL: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
+
+/// Prepare `vars.fd` in `scratch` holding `variables` (global GUID,
+/// non-volatile, boot and runtime access) before the first boot; boot with
+/// `keep_vars` to use it.
+///
+/// # Panics
+/// If virt-fw-vars fails.
+pub fn preset_vars(scratch: &Scratch, variables: &[(&str, Vec<u8>)]) {
+    preset_vars_with(scratch, false, variables);
+}
+
+/// [`preset_vars`], on top of the test Secure Boot keys when `secure_boot`.
+///
+/// # Panics
+/// If virt-fw-vars fails.
+pub fn preset_vars_with(scratch: &Scratch, secure_boot: bool, variables: &[(&str, Vec<u8>)]) {
+    use std::fmt::Write as _;
+    let entries: Vec<String> = variables
+        .iter()
+        .map(|(name, data)| {
+            let hex = data.iter().fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+            format!(r#"{{"name":"{name}","guid":"{GLOBAL}","attr":7,"data":"{hex}"}}"#)
+        })
+        .collect();
+    let json = scratch.path().join("preset.json");
+    std::fs::write(
+        &json,
+        format!(r#"{{"version":2,"variables":[{}]}}"#, entries.join(",")),
+    )
+    .unwrap();
+    let vars = scratch.path().join("vars.fd");
+    let base = scratch.path().join("vars-base.fd");
+    if secure_boot {
+        enroll(&base);
+    } else {
+        std::fs::copy(firmware("edk2-i386-vars.fd"), &base).unwrap();
+    }
+    let mut cmd = Command::new("uvx");
+    cmd.args(VIRT_FIRMWARE)
+        .arg("-i")
+        .arg(&base)
+        .arg("-o")
+        .arg(&vars)
+        .arg("--set-json")
+        .arg(&json);
+    run(&mut cmd);
 }

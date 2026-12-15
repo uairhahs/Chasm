@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod disks;
+mod firmware_boot;
 mod screen;
 mod theme;
 
@@ -64,28 +65,21 @@ fn run() -> Result<(), String> {
     let dir = own_dir().ok_or("cannot find chasm's own directory")?;
     let image_fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?;
     let mut fs = FileSystem::new(image_fs);
-    let text = read_text(&mut fs, &join(&dir, "config.conf"))
-        .or_else(|| read_text(&mut fs, &join(&dir, "refind.conf")))
-        .ok_or("no config.conf next to chasm")?;
-    let config = config::parse(&text, &mut |path| read_text(&mut fs, &join(&dir, path)));
+    let config = load_config(&mut fs, &dir)?;
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
+    connect_all();
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
     let tools = find_tools(&mut fs, &config.showtools);
     let vars = join(&dir, "vars");
-    let previous = if config.use_nvram {
-        None // NVRAM storage is not implemented yet; RefindPlus's default is files
-    } else {
-        read_bytes(&mut fs, &join(&vars, "PreviousBoot")).and_then(|b| previous_boot::decode(&b))
-    };
+    let previous = previous_entry(&mut fs, &config, &vars);
     let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
+    let mut startup_notes = remove_created_entry(&mut fs, &vars);
+    if config.sync_trust.verify {
+        startup_notes
+            .push("sync_trust verify is not supported yet; rebooting without asking".into());
+    }
 
-    // The firmware's text console draws on the same screen; with its cursor
-    // on, it can leave a block over the menu (seen on the laptop). RefindPlus
-    // turns it off too (Main/screenmgt.c).
-    system::with_stdout(|out| {
-        let _ = out.enable_cursor(false);
-    });
-    let mut display = screen::Screen::open(config.resolution);
+    let mut display = open_screen(&config);
     let size = display.as_ref().map_or((1024, 768), screen::Screen::size);
     let screen = (
         i32::try_from(size.0).unwrap_or(1024),
@@ -104,17 +98,10 @@ fn run() -> Result<(), String> {
     )
     .settling(SETTLE_MS);
     let (mut mice, mut touch) = open_pointers(&config, screen);
-    println!(
-        "chasm: menu ({} entries, {} tools, {} pointer devices, {} touch devices, screen {}x{})",
-        config.entries.len(),
-        tools.len(),
-        mice.devices.len(),
-        touch.devices.len(),
-        size.0,
-        size.1
-    );
+    announce(&config, tools.len(), &mice, &touch, size);
     let mut keys = KeyLog::default();
     keys.notes.extend(config.ignored_lines());
+    keys.notes.append(&mut startup_notes);
     let tool_titles: Vec<&str> = tools.iter().map(|(tool, _)| tool.title()).collect();
     let look = Look {
         titles: &titles,
@@ -149,9 +136,22 @@ fn run() -> Result<(), String> {
                 {
                     return Ok(());
                 }
+                let through_firmware = match item {
+                    Item::Entry(i) if config.sync_trust.applies_to(&config.entries[i]) => {
+                        set_boot_next(&mut fs, &vars, &config, i, &mut keys.notes)
+                    }
+                    _ => false,
+                };
                 let log = diagnostics(display.as_ref(), &mice, &touch, &keys);
                 write_log(&mut fs, &dir, &log);
                 painter.show_starting(display.as_mut(), &menu, &look);
+                if through_firmware {
+                    painter.fade_out(display.as_mut());
+                    let _ = reset(ResetType::COLD);
+                    firmware_boot::cancel();
+                    keys.notes
+                        .push("the firmware did not reset; starting directly".into());
+                }
                 let mut fade_out = || painter.fade_out(display.as_mut());
                 let notes = &mut keys.notes;
                 if let Err(e) = start(&mut fs, &config, &tools, item, &mut fade_out, notes) {
@@ -603,6 +603,118 @@ fn join(dir: &str, path: &str) -> String {
 
 /// Store `title` as the last-booted entry, as RefindPlus does: only when it
 /// changed, so the ESP is not rewritten on every boot.
+fn load_config(fs: &mut FileSystem, dir: &str) -> Result<Config, String> {
+    let text = read_text(fs, &join(dir, "config.conf"))
+        .or_else(|| read_text(fs, &join(dir, "refind.conf")))
+        .ok_or("no config.conf next to chasm")?;
+    Ok(config::parse(&text, &mut |path| {
+        read_text(fs, &join(dir, path))
+    }))
+}
+
+/// The last-booted entry's title, from `vars\PreviousBoot`.
+fn previous_entry(fs: &mut FileSystem, config: &Config, vars: &str) -> Option<String> {
+    if config.use_nvram {
+        return None; // NVRAM storage is not implemented yet; RefindPlus's default is files
+    }
+    read_bytes(fs, &join(vars, "PreviousBoot")).and_then(|b| previous_boot::decode(&b))
+}
+
+fn open_screen(config: &Config) -> Option<screen::Screen> {
+    // The firmware's text console draws on the same screen; with its cursor
+    // on, it can leave a block over the menu (seen on the laptop). RefindPlus
+    // turns it off too (Main/screenmgt.c).
+    system::with_stdout(|out| {
+        let _ = out.enable_cursor(false);
+    });
+    screen::Screen::open(config.resolution)
+}
+
+/// The serial line the VM tests wait for.
+fn announce(config: &Config, tools: usize, mice: &Mice, touch: &Touch, size: (u32, u32)) {
+    println!(
+        "chasm: menu ({} entries, {tools} tools, {} pointer devices, {} touch devices, screen {}x{})",
+        config.entries.len(),
+        mice.devices.len(),
+        touch.devices.len(),
+        size.0,
+        size.1
+    );
+}
+
+/// Point `BootNext` at entry `i`'s loader (`sync_trust`). `false`, with a
+/// note, when that can't be done and chasm should start it directly.
+fn set_boot_next(
+    fs: &mut FileSystem,
+    vars: &str,
+    config: &Config,
+    i: usize,
+    notes: &mut Vec<String>,
+) -> bool {
+    let boot = config.entries[i].boot();
+    let Some(loader) = boot.loader else {
+        return false;
+    };
+    let named = (!boot.volume.is_empty())
+        .then(|| {
+            let disks = disks::list();
+            let infos: Vec<_> = disks.iter().map(|d| d.volume.clone()).collect();
+            volumes::pick_volume(&boot.volume, &infos).map(|d| disks[d].handle)
+        })
+        .flatten();
+    let Some(volume) = named.or_else(firmware_boot::own_volume) else {
+        notes.push("BootNext not used: no volume; starting directly".into());
+        return false;
+    };
+    match firmware_boot::prepare(volume, &loader, &config.entries[i].title) {
+        Ok(firmware_boot::Prepared { line, created }) => {
+            notes.push(line);
+            if let Some((number, bytes)) = created {
+                write_file(
+                    fs,
+                    vars,
+                    firmware_boot::CREATED,
+                    &firmware_boot::encode_created(number, &bytes),
+                );
+            }
+            true
+        }
+        Err(e) => {
+            notes.push(format!("BootNext not used: {e}; starting directly"));
+            false
+        }
+    }
+}
+
+/// Remove a `Boot####` entry the previous start created for `BootNext`.
+fn remove_created_entry(fs: &mut FileSystem, vars: &str) -> Vec<String> {
+    let file = join(vars, firmware_boot::CREATED);
+    let Some(stored) = read_bytes(fs, &file) else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    if let Some((number, bytes)) = firmware_boot::decode_created(&stored) {
+        notes.push(firmware_boot::remove_created(number, bytes));
+    }
+    if let Ok(path) = CString16::try_from(file.as_str()) {
+        let _ = fs.remove_file(path.as_ref());
+    }
+    notes
+}
+
+fn write_file(fs: &mut FileSystem, dir: &str, name: &str, bytes: &[u8]) {
+    let file = join(dir, name);
+    let (Ok(d), Ok(path)) = (CString16::try_from(dir), CString16::try_from(file.as_str())) else {
+        return;
+    };
+    let written = fs
+        .create_dir_all(d.as_ref())
+        .and_then(|()| fs.write(path.as_ref(), bytes));
+    if let Err(e) = written {
+        println!("chasm: cannot write {file}: {e:?}");
+    }
+}
+
 fn remember(fs: &mut FileSystem, vars: &str, title: &str) {
     let file = join(vars, "PreviousBoot");
     let bytes = previous_boot::encode(title);
@@ -697,6 +809,19 @@ fn read_key() -> Option<(Key, Option<u16>)> {
 }
 
 /// Load and start every `.efi` driver in `dir` (RefindPlus's `drivers_x64`).
+/// Connect every driver to every controller, as RefindPlus always does
+/// after loading its drivers (`ConnectAllDriversToAllControllers`). A
+/// firmware on its fast start-up path may have connected only the boot
+/// disk; without this, other disks and the drivers chasm loaded stay idle.
+fn connect_all() {
+    let Ok(handles) = boot::locate_handle_buffer(boot::SearchType::AllHandles) else {
+        return;
+    };
+    for handle in handles.iter() {
+        let _ = boot::connect_controller(*handle, &[], None, true);
+    }
+}
+
 fn load_drivers(fs: &mut FileSystem, dir: &str) {
     let Ok(path) = CString16::try_from(dir) else {
         return;

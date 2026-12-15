@@ -51,6 +51,86 @@ pub struct Config {
     pub use_nvram: bool,
     /// Tokens that had no effect, each once, lower-cased, in file order.
     pub ignored: Vec<(String, Ignored)>,
+    /// Which loaders start through the firmware (`BootNext` and a reset).
+    pub sync_trust: SyncTrust,
+    /// A `sync_trust` line was read (the first one starts from none).
+    sync_trust_read: bool,
+    /// `sync_trust none` was read: later `sync_trust` lines are ignored.
+    sync_trust_none: bool,
+}
+
+/// `sync_trust`: which kinds of loader chasm starts by setting `BootNext`
+/// and resetting, so the firmware starts them itself (RefindPlus's names).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct SyncTrust {
+    pub macos: bool,
+    pub linux: bool,
+    pub windows: bool,
+    pub opencore: bool,
+    pub clover: bool,
+    /// `similar`: any other loader.
+    pub others: bool,
+    /// Ask before rebooting (not supported yet; read so it isn't lost).
+    pub verify: bool,
+}
+
+impl SyncTrust {
+    /// chasm's default when the config has no `sync_trust` line: Windows
+    /// only, so Windows' measured boot looks native (RefindPlus: none).
+    #[must_use]
+    pub fn chasm_default() -> Self {
+        Self {
+            windows: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether `entry` starts through the firmware, deciding its kind in
+    /// RefindPlus's order: macOS, Windows, Linux, Clover, `OpenCore`, other.
+    #[must_use]
+    pub fn applies_to(&self, entry: &MenuEntry) -> bool {
+        let title = entry.title.to_ascii_lowercase();
+        if entry.ostype == Some('M') {
+            self.macos
+        } else if crate::bootnext::is_windows(entry) {
+            self.windows
+        } else if crate::bootnext::is_linux(entry) {
+            self.linux
+        } else if entry.ostype == Some('C') {
+            self.clover
+        } else if title.contains("opencore") {
+            self.opencore
+        } else {
+            self.others
+        }
+    }
+
+    fn read(&mut self, flags: &[String]) {
+        for flag in flags.iter().map(|f| f.to_ascii_lowercase()) {
+            match flag.as_str() {
+                "every" => {
+                    *self = Self {
+                        macos: true,
+                        linux: true,
+                        windows: true,
+                        opencore: true,
+                        clover: true,
+                        others: true,
+                        verify: self.verify,
+                    };
+                }
+                "macos" => self.macos = true,
+                "linux" => self.linux = true,
+                "windows" => self.windows = true,
+                "opencore" => self.opencore = true,
+                "clover" => self.clover = true,
+                "similar" => self.others = true,
+                "verify" => self.verify = true,
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Why a config token had no effect.
@@ -111,7 +191,7 @@ impl Ignored {
             | "extra_kernel_version_strings" | "badram_tag_list" | "badram_fix_list"
             | "badram_tag_mode" | "badram_fix_type" | "badram_tag_type" | "badram_tag_wide"
             | "badram_fix_wide" | "max_snapshots" | "max_tags" | "support_gzipped_loaders"
-            | "unicode_collation" | "mitigate_primed_buffer" | "sync_trust"
+            | "unicode_collation" | "mitigate_primed_buffer"
             // menuentry bodies
             | "graphics" | "submenuentry" | "firmware_bootnum" => Self::NotYet,
             "options" | "initrd" | "disabled" | "add_options" => Self::Misplaced,
@@ -335,7 +415,10 @@ fn command_line(options: Option<&str>, add: &[String], initrd: Option<&str>) -> 
 /// Parse `text`; `include` returns the contents of a file named by an
 /// `include` directive (path relative to the config's directory), or `None`.
 pub fn parse(text: &str, include: IncludeLoader) -> Config {
-    let mut config = Config::default();
+    let mut config = Config {
+        sync_trust: SyncTrust::chasm_default(),
+        ..Config::default()
+    };
     read(&mut config, text, Some(include));
     if config.enable_touch {
         config.enable_mouse = false;
@@ -405,6 +488,20 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
                     && let Some(text) = load(&tokens[1])
                 {
                     read(config, &text, None);
+                }
+            }
+            "sync_trust" => {
+                if !config.sync_trust_none {
+                    if !config.sync_trust_read {
+                        config.sync_trust_read = true;
+                        config.sync_trust = SyncTrust::default();
+                    }
+                    if tokens[1..].iter().any(|f| f.eq_ignore_ascii_case("none")) {
+                        config.sync_trust_none = true;
+                        config.sync_trust = SyncTrust::default();
+                    } else {
+                        config.sync_trust.read(&tokens[1..]);
+                    }
                 }
             }
             // RefindPlus ignores these when malformed.

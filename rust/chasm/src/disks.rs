@@ -35,7 +35,7 @@ pub fn list() -> Vec<Disk> {
         .collect()
 }
 
-fn part_guid(handle: Handle) -> Option<String> {
+pub fn part_guid(handle: Handle) -> Option<String> {
     let path = boot::open_protocol_exclusive::<DevicePath>(handle).ok()?;
     path.node_iter().find_map(|node| match node.as_enum() {
         Ok(DevicePathNodeEnum::MediaHardDrive(hd)) => match hd.partition_signature() {

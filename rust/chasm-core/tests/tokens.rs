@@ -166,11 +166,3 @@ fn ignored_tokens_read_as_log_lines() {
         ]
     );
 }
-
-/// `sync_trust` reboots into a loader through the firmware (`BootNext`);
-/// RefindPlus offers it for Windows and Linux too, so it is not Mac-only.
-#[test]
-fn sync_trust_is_a_pc_feature_still_to_port() {
-    let config = parse("sync_trust windows\n");
-    assert_eq!(config.ignored, [("sync_trust".to_owned(), Ignored::NotYet)]);
-}

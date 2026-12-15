@@ -19,7 +19,12 @@ fn boot_windows(name: &str, volume_line: &str) -> (Scratch, Vm) {
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
         .file("EFI/BOOT/config.conf", config);
-    let vm = Vm::boot(&scratch, &esp, Options::default());
+    // Windows starts through the firmware (BootNext and a reset) by default.
+    let options = Options {
+        allow_reset: true,
+        ..Options::default()
+    };
+    let vm = Vm::boot(&scratch, &esp, options);
     (scratch, vm)
 }
 

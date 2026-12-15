@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+pub mod bootnext;
 pub mod config;
 pub mod layout;
 pub mod menu;
