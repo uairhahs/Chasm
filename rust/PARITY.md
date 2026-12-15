@@ -125,6 +125,8 @@ The same three stages the author used for an earlier Rust port:
 - [ ] `ransom_drives`, `unicode_collation`
 - [ ] `badram_tag_list`, `badram_tag_mode`, `badram_tag_wide`
 - [ ] `supply_nvme`
+- [ ] `sync_trust`: start a loader by setting `BootNext` and rebooting, so
+      the firmware starts it directly (see Windows below)
 
 ### Accepted, no effect (Mac-only)
 
@@ -136,4 +138,67 @@ The same three stages the author used for an earlier Rust port:
 `disable_pass_gop_thru`, `pass_uga_through`, `prefer_uga`,
 `disable_set_consolegop`, `disable_reload_gop`, `disable_rescan_dxe`,
 `set_boot_args`, `persist_boot_args`, `spoof_osx_version`, `sync_nvram`,
-`sync_trust`, `supply_uefi`, `enable_and_lock_vmx`, `force_trim`.
+`supply_uefi`, `enable_and_lock_vmx`, `force_trim`.
+
+## Extensions beyond RefindPlus
+
+Done after the parity areas they build on; each follows the same rules
+(tests first, VM tests for anything visible from outside).
+
+### Windows boots that look native to the TPM
+
+Goal: booting Windows through chasm is indistinguishable, to BitLocker,
+Windows' measured-boot attestation and kernel anti-cheat, from the firmware
+starting Windows Boot Manager itself.
+
+Why chain-loading isn't enough: when chasm starts `bootmgfw.efi` itself,
+the TPM measures chasm into PCR 4 and the key that verified it into PCR 7,
+and the measured-boot log shows a non-Microsoft boot application before
+Windows. BitLocker then can't use PCR 7 binding (it falls back to a profile
+that includes PCR 4, so any chasm update asks for the recovery key), and
+attestation sees an unusual boot chain.
+
+- [ ] Windows entries start by `BootNext` + reset (RefindPlus's
+      `sync_trust windows`, on by default for Windows in chasm; documented
+      difference). After the reset the firmware starts Windows Boot Manager
+      directly and the TPM starts fresh, so PCRs and the event log match a
+      native boot. Cost: one extra firmware start-up.
+- [ ] Reuse the firmware's existing `Boot####` for the loader (match its
+      device path); create one only when none exists, and remove it again
+      on the next chasm start, so NVRAM is left as it was.
+- [ ] chasm writes nothing Windows reads: no Secure Boot variables, no
+      changes to Windows Boot Manager or its BCD, no protocols left
+      installed.
+- [ ] VM proof with a software TPM (swtpm, built with Nix by the harness):
+      PCR 0-7 and the event log after "firmware starts Windows Boot Manager"
+      equal those after "chasm starts it via BootNext", with Secure Boot on.
+      The payload reads the PCRs through `EFI_TCG2_PROTOCOL`.
+
+What this can't promise: anti-cheat vendors don't publish their checks.
+chasm can only make the boot chain identical to a native one, and prove
+that with the PCRs.
+
+### NixOS
+
+Goal: chasm can be the boot manager of a NixOS machine, with every
+generation bootable and `nixos-rebuild`, `bootctl` and
+`systemctl reboot --boot-loader-entry=` working.
+
+- [ ] Boot Loader Specification type 1 entries (`\loader\entries\*.conf`:
+      `title`, `version`, `sort-key`, `linux`, several `initrd`, `options`,
+      `efi`, `architecture`), as NixOS's systemd-boot builder writes them
+- [ ] Type 2 entries: unified kernel images in `\EFI\Linux\`, titled from
+      their `.osrel` section (as lanzaboote writes them, signed for Secure Boot)
+- [ ] BLS ordering (`sort-key`, then version, newest first); NixOS
+      generations shown as one entry with older generations in its submenu
+- [ ] `\loader\loader.conf` `default` and `timeout`
+- [ ] systemd's Boot Loader Interface: write `LoaderInfo`,
+      `LoaderDevicePartUUID`, `LoaderEntries`, `LoaderEntrySelected`,
+      `LoaderTimeInitUSec`/`ExecUSec`, `LoaderFeatures`; read and clear
+      `LoaderEntryOneShot`, read `LoaderEntryDefault` and
+      `LoaderConfigTimeout(OneShot)`
+- [ ] A NixOS module in a flake in this repo (`boot.loader.chasm`, using
+      NixOS's `boot.loader.external`): installs and signs chasm and writes
+      the entries, without systemd-boot
+- [ ] VM test: a NixOS system built with the module boots in the harness,
+      and so does its previous generation

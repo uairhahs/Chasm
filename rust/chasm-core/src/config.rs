@@ -85,7 +85,7 @@ impl Ignored {
             | "disable_set_consolegop" | "provide_console_gop" | "disable_reload_gop"
             | "decline_reload_gop" | "decline_reloadgop" | "disable_rescan_dxe"
             | "set_boot_args" | "persist_boot_args" | "spoof_osx_version" | "sync_nvram"
-            | "sync_trust" | "supply_uefi" | "enable_and_lock_vmx" | "force_trim"
+            | "supply_uefi" | "enable_and_lock_vmx" | "force_trim"
             | "trim_force"
             // Legacy BIOS (CSM)
             | "uefi_deep_legacy_scan" | "disable_legacy_sync" => Self::NoEffect,
@@ -111,7 +111,7 @@ impl Ignored {
             | "extra_kernel_version_strings" | "badram_tag_list" | "badram_fix_list"
             | "badram_tag_mode" | "badram_fix_type" | "badram_tag_type" | "badram_tag_wide"
             | "badram_fix_wide" | "max_snapshots" | "max_tags" | "support_gzipped_loaders"
-            | "unicode_collation" | "mitigate_primed_buffer"
+            | "unicode_collation" | "mitigate_primed_buffer" | "sync_trust"
             // menuentry bodies
             | "graphics" | "submenuentry" | "firmware_bootnum" => Self::NotYet,
             "options" | "initrd" | "disabled" | "add_options" => Self::Misplaced,
