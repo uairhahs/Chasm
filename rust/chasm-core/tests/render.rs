@@ -23,6 +23,7 @@ fn scene() -> Scene<'static> {
         countdown: None,
         pointer: None,
         starting: false,
+        tool_titles: &[],
     }
 }
 
@@ -371,6 +372,7 @@ mod repaint {
             countdown: Some(3),
             pointer: None,
             starting: false,
+            tool_titles: &["Reboot", "Shutdown"],
         }
     }
 
@@ -552,4 +554,23 @@ mod fade {
         image.fade(0);
         assert_eq!(image.pixel(1, 0), [0, 0, 0, 255], "fully faded is black");
     }
+}
+
+#[test]
+fn a_selected_tool_shows_its_title_on_the_text_line() {
+    // One entry and one tool at 1920x1080: the text line is at y 708
+    // (tool row at 628, 64 px tiles, 16 px spacing). "A" is 2 px wide: x 959.
+    let t = Theme {
+        font: Some(tiny_font()),
+        ..theme()
+    };
+    let s = Scene {
+        titles: &["Z"],
+        tool_titles: &["A"],
+        tool_icons: &[None],
+        selected: Item::Tool(0),
+        ..scene()
+    };
+    let fb = draw(&t, &s, (1920, 1080));
+    assert_eq!(fb.pixel(959, 708), [255, 255, 255, 255]);
 }

@@ -193,3 +193,32 @@ fn starting_an_entry_leaves_a_log_of_what_the_hardware_did() {
     assert!(log.contains("mouse 0:") && log.contains("polls"), "{log}");
     assert!(log.contains("special keys"), "{log}");
 }
+
+#[test]
+fn the_log_says_what_stopped_the_countdown() {
+    let scratch = Scratch::new("diag-stopped");
+    let config = TWO_ENTRIES.replace("timeout 2", "timeout 20");
+    let mut vm = Vm::boot(&scratch, &esp(&config), Options::default());
+    assert!(
+        vm.wait_for(MENU_READY, Duration::from_secs(30)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.key("a");
+    std::thread::sleep(Duration::from_millis(300));
+    vm.key("ret");
+    assert!(
+        vm.wait_for(STARTED, Duration::from_secs(20)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    eprintln!("{log}");
+    assert!(
+        log.lines()
+            .any(|l| l.starts_with("countdown stopped at poll ") && l.contains("Key(Other)")),
+        "{log}"
+    );
+}

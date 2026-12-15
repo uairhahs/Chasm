@@ -67,3 +67,17 @@ fn firmware_is_offered_only_when_supported() {
     assert!(!tools::firmware_supported(Some(0x40)));
     assert!(!tools::firmware_supported(None));
 }
+
+#[test]
+fn tools_have_refindplus_titles() {
+    use chasm_core::config::Tool;
+    // RefindPlus Main/scan.h LABEL_*, with chasm's own name for About/Exit.
+    assert_eq!(Tool::Shell.title(), "UEFI Shell");
+    assert_eq!(Tool::Gdisk.title(), "GDisk Tool");
+    assert_eq!(Tool::Memtest.title(), "MemTest Tool");
+    assert_eq!(Tool::Reboot.title(), "System Restart");
+    assert_eq!(Tool::Shutdown.title(), "System Shutdown");
+    assert_eq!(Tool::Firmware.title(), "Firmware Reboot");
+    assert_eq!(Tool::About.title(), "About chasm");
+    assert_eq!(Tool::Exit.title(), "Exit chasm");
+}

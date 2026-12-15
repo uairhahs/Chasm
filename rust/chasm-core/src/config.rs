@@ -95,6 +95,21 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// The title shown when the tool is selected (RefindPlus `LABEL_*`).
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Shell => "UEFI Shell",
+            Self::Gdisk => "GDisk Tool",
+            Self::Memtest => "MemTest Tool",
+            Self::Reboot => "System Restart",
+            Self::Shutdown => "System Shutdown",
+            Self::Firmware => "Firmware Reboot",
+            Self::About => "About chasm",
+            Self::Exit => "Exit chasm",
+        }
+    }
+
     /// The icon RefindPlus uses for this tool, without directory or extension.
     #[must_use]
     pub fn icon_name(self) -> &'static str {

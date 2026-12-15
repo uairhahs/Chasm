@@ -108,8 +108,10 @@ fn run() -> Result<(), String> {
         size.1
     );
     let mut keys = KeyLog::default();
+    let tool_titles: Vec<&str> = tools.iter().map(|(tool, _)| tool.title()).collect();
     let look = Look {
         titles: &titles,
+        tool_titles: &tool_titles,
         assets: &assets,
         geometry: &geometry,
     };
@@ -130,7 +132,7 @@ fn run() -> Result<(), String> {
         mice.poll(&mut events);
         touch.poll(&mut events);
         boot::stall(POLL);
-        match menu.poll(&events, POLL_MS) {
+        match keys.poll(&mut menu, &events) {
             Outcome::Start(item) => {
                 if let (Item::Entry(i), false) = (item, config.use_nvram) {
                     remember(&mut fs, &vars, titles[i]);
@@ -282,6 +284,13 @@ fn diagnostics(
     let _ = writeln!(out, "touch devices: {}", touch.devices.len());
     let codes: Vec<String> = keys.special.iter().map(|c| format!("{c:#06x}")).collect();
     let _ = writeln!(out, "special keys (F10 is 0x0014): {}", codes.join(" "));
+    let _ = writeln!(
+        out,
+        "{}",
+        keys.stopped
+            .as_deref()
+            .unwrap_or("countdown not stopped by input")
+    );
     for outcome in &keys.screenshots {
         let _ = writeln!(out, "screenshot: {outcome}");
     }
@@ -310,13 +319,34 @@ fn screenshot(fs: &mut FileSystem, dir: &str, display: &mut screen::Screen) -> S
     }
 }
 
-/// Keys seen this run, for `chasm.log`.
+/// Keys and countdown this run, for `chasm.log`.
 #[derive(Default)]
 struct KeyLog {
     /// Scan codes of special keys, in order.
     special: Vec<u16>,
     /// What each screenshot attempt did.
     screenshots: Vec<String>,
+    polls: u64,
+    /// When the countdown was stopped by input, and by what.
+    stopped: Option<String>,
+}
+
+impl KeyLog {
+    /// Hand one poll's `events` to the menu; if they stopped the countdown
+    /// without starting anything, remember which input did it.
+    fn poll(&mut self, menu: &mut Menu, events: &[Event]) -> Outcome {
+        let counting = menu.countdown().is_some();
+        let outcome = menu.poll(events, POLL_MS);
+        let ended = counting && menu.countdown().is_none();
+        self.polls += 1;
+        if ended && !matches!(outcome, Outcome::Start(_)) && self.stopped.is_none() {
+            self.stopped = Some(format!(
+                "countdown stopped at poll {} by {events:?}",
+                self.polls
+            ));
+        }
+        outcome
+    }
 }
 
 fn write_log(fs: &mut FileSystem, dir: &str, text: &str) {
@@ -329,6 +359,7 @@ fn write_log(fs: &mut FileSystem, dir: &str, text: &str) {
 #[derive(Clone, Copy)]
 struct Look<'a> {
     titles: &'a [&'a str],
+    tool_titles: &'a [&'a str],
     assets: &'a theme::Assets,
     geometry: &'a Layout,
 }
@@ -373,11 +404,13 @@ impl Painter {
     ) {
         let Look {
             titles,
+            tool_titles,
             assets,
             geometry,
         } = *look;
         let scene = |(selected, countdown, starting): (Item, Option<u32>, bool)| Scene {
             titles,
+            tool_titles,
             icons: &assets.icons,
             tool_icons: &assets.tool_icons,
             selected,

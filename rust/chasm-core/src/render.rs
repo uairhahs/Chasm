@@ -334,6 +334,8 @@ fn ink_for([r, g, b]: [u8; 3]) -> [u8; 3] {
 #[derive(Debug, Clone, Copy)]
 pub struct Scene<'a> {
     pub titles: &'a [&'a str],
+    /// Titles of the tools, in tool-row order.
+    pub tool_titles: &'a [&'a str],
     pub icons: &'a [Option<Image>],
     pub tool_icons: &'a [Option<Image>],
     pub selected: Item,
@@ -439,11 +441,11 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
     }
 }
 
-/// The selected entry's title, shown on the text line.
+/// The selected item's title, shown on the text line.
 fn title<'a>(scene: &Scene<'a>) -> Option<&'a str> {
     match scene.selected {
         Item::Entry(i) => scene.titles.get(i).copied(),
-        Item::Tool(_) => None,
+        Item::Tool(i) => scene.tool_titles.get(i).copied(),
     }
 }
 
