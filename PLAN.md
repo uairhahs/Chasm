@@ -1,9 +1,11 @@
-# Chasm in Rust: plan
+# Chasm: plan
 
-A Rust rewrite of Chasm (this repo's patched RefindPlus), developed test-first
-with the `tdd` skill from mattpocock/skills (pinned in `skills-lock.json`, not vendored) and
-checked in a QEMU + OVMF VM before it goes near real hardware. The C sources in
-this repo stay as the reference implementation.
+Chasm, developed test-first with the `tdd` skill from mattpocock/skills
+(pinned in `skills-lock.json`, not vendored) and checked in a QEMU + OVMF VM
+before it goes near real hardware. It started as a Rust rewrite of the C
+Chasm (RefindPlus with a timeout fix), which was the reference implementation
+until the hard fork (`FORK.md`); stock RefindPlus, pinned in
+`vm/refindplus.nix`, is the reference now.
 
 ## Scope of the first milestone
 
@@ -44,17 +46,17 @@ the code under test.
 
 ## Layout
 
-- `rust/chasm-core`: `no_std` + `alloc`, pure logic, host-testable.
-- `rust/chasm`: the `x86_64-unknown-uefi` binary, thin adapters over the
+- `chasm-core`: `no_std` + `alloc`, pure logic, host-testable.
+- `chasm`: the `x86_64-unknown-uefi` binary, thin adapters over the
   `uefi` crate (GOP, text input, simple/absolute pointer, file system,
   LoadImage/StartImage).
-- `rust/vm`: QEMU + OVMF harness (`/usr/share/edk2/x64/OVMF_*.4m.fd`), a FAT
+- `vm`: QEMU + OVMF harness (`/usr/share/edk2/x64/OVMF_*.4m.fd`), a FAT
   ESP built per scenario, test payload EFI apps that print their name on the
   serial port and power off, QMP for mouse/key injection and screendumps.
 
 ## Running the tests
 
-- Host: `cargo test` in `rust/` runs `chasm-core` and the VM tests (they build the EFI binaries themselves).
+- Host: `cargo test` runs `chasm-core` and the VM tests (they build the EFI binaries themselves).
 - VM tests need `qemu-system-x86_64` with OVMF, mtools and `nix-build` (for the mouse driver); `CHASM_VM_KEEP=1` keeps each test's ESP image and vars under `target/vm/`.
 - Parity tests use the C binaries from arch-uki's `refindplus/out` (`CHASM_STOCK_EFI`, `CHASM_C_EFI` override) and skip with a message when they are missing.
 - One-letter `default_selection` values are shortcut keys in RefindPlus, so tests use multi-letter titles.
@@ -70,7 +72,7 @@ the code under test.
 
 ## Status
 
-- [x] Branch `rust`, toolchain pinned (`rust/rust-toolchain.toml`), TDD skill installed
+- [x] Branch `rust`, toolchain pinned (`rust-toolchain.toml`), TDD skill installed
 - [x] Seams agreed
 - [x] Workspace skeleton (`chasm-core`, clippy pedantic, `unsafe` forbidden, builds for `x86_64-unknown-uefi`)
 - [x] Config parsing seam: tokenizer, includes, stanzas, every setting laptop uses (14 tests)
@@ -79,7 +81,7 @@ the code under test.
 - [x] Rendering seam, first part: PNG decoding (zune-png, no_std, real theme files), fill-scaled banner, icons with alpha, selection images, selected title from the font strip (9 tests, plus the text line in layout)
 - [x] Rendering: tool icons, countdown line, pointer (hidden until a pointer is really used); theme images are scaled once per screen size and drawn without copies
 - [x] UEFI binary, first slice: reads config.conf from its own directory, loads `drivers_x64`, keyboard and USB mice, countdown, starts the chosen loader (no graphics yet)
-- [x] VM harness (`rust/vm`): FAT ESP via mtools, QEMU + OVMF with KVM, serial log, QMP input; edk2's `UsbMouseDxe` built from source with Nix (`vm/drivers.nix`) because OVMF has no mouse driver
+- [x] VM harness (`vm`): FAT ESP via mtools, QEMU + OVMF with KVM, serial log, QMP input; edk2's `UsbMouseDxe` built from source with Nix (`vm/drivers.nix`) because OVMF has no mouse driver
 - [x] VM tests: default entry after the countdown, a real mouse move stops it, idle mouse reports don't (4 tests)
 - [x] Parity in the VM: stock RefindPlus never autoboots while a mouse sends idle reports; the C Chasm and the Rust Chasm do (3 tests)
 - [x] Graphics in the binary: GOP, theme loading (banner, selection, font, icons, tool icons, `mouse.png`), redraw only when the menu changes; VM test checks screenshot pixels (1 test); `vm/tests/preview.rs` (ignored) renders the laptop's real config and theme for a visual check
@@ -97,7 +99,7 @@ the code under test.
 
 Each is either fixed in the Rust version or noted as a deliberate difference.
 
-| Where | RefindPlus | Chasm (Rust) |
+| Where | RefindPlus | Chasm |
 | --- | --- | --- |
 | `menuentry` → `ostype` with no value | reads `TokenList[1]` past the end of the list | ignored |
 | `default_selection +,CachyOS` (unquoted) | three tokens, so `HandleString` ignores it after freeing the old value: no default at all | read the same as the quoted form |

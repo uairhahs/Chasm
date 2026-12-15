@@ -1,258 +1,158 @@
-> [!IMPORTANT]
-> **Chasm**: a personal, AI-assisted fork of RefindPlus, not affiliated with the RefindPlus or rEFInd projects.
-> Branch `chasm` holds two things; see [CHASM.md](CHASM.md):
->
-> - **Chasm (Rust)** in [`rust/`](rust/): a small boot manager written from scratch in Rust for my own setup.
->   It reads RefindPlus's `config.conf`, theme and last-boot file, and is what I boot day to day.
-> - **Chasm (C)**: RefindPlus with a fix for the menu timeout under idle pointer reports, kept as the
->   reference implementation and fallback.
->
-> Everything below is upstream's README.
+# Chasm
 
-<div align="center">
+**A fast, memory-safe boot manager for UEFI PCs that reads rEFInd and RefindPlus configs and
+themes.**
 
-# RefindPlus
+Chasm is a graphical boot manager for x86_64 UEFI PCs, written in Rust. All of its logic (config,
+scanning, menu, drawing) lives in a crate that forbids `unsafe` code and is tested on the host; the
+UEFI program around it uses `unsafe` only for a few firmware calls. It reads your existing rEFInd
+or RefindPlus `config.conf` and theme, so switching to it is copying a few files. Beyond them, it
+can start Windows so that the TPM sees a native boot, boot machines that only have a legacy BIOS,
+and act as the boot loader of NixOS and other systems that use the Boot Loader Specification.
 
-A Boot Manager for Mac and PC
+Chasm began as a fork of [RefindPlus](https://github.com/RefindPlusRepo/RefindPlus), itself a fork
+of [rEFInd](https://www.rodsbooks.com/refind/). It is not affiliated with either project; please
+don't report problems with Chasm to them.
 
-<br>
+- **Personal and AI-assisted.** Written test-first with AI assistance (Claude, Anthropic) and
+  reviewed by its author, for the author's own machines. It has a shorter record on real hardware
+  than upstream: no releases, no support, no warranty (see the GPL). If you need something proven,
+  use rEFInd or RefindPlus.
+- **Licence:** GPL-3.0-or-later (`LICENSE.txt`). Credits: [`CREDITS.md`](CREDITS.md).
+- **History:** the C fork of RefindPlus (RefindPlus plus a menu-timeout fix) ends at the tag
+  `c-chasm-final` and lives on the `refindplus` branch. [`FORK.md`](FORK.md) explains the split.
 
-[![Release Version](https://img.shields.io/github/v/release/RefindPlusRepo/RefindPlus?style=for-the-badge&color=informational&label=current)](https://github.com/RefindPlusRepo/RefindPlus/releases)[![Release Date](https://img.shields.io/github/release-date/RefindPlusRepo/RefindPlus.svg?display_date=published_at&style=for-the-badge&color=informational&label=)](https://github.com/RefindPlusRepo/RefindPlus/releases)
+## What it does
 
-[![Coverity Scan](https://scan.coverity.com/projects/22695/badge.svg?flat=1)](https://scan.coverity.com/projects/22695)&nbsp;&nbsp;&nbsp;[![Codacy Grade](https://img.shields.io/codacy/grade/3d486c33f276471cbe95735bd28ea3e9?label=codacy)](https://app.codacy.com/gh/RefindPlusRepo/RefindPlus/dashboard)
+- **Menu:** manual `menuentry` stanzas with `submenuentry` blocks, scanned loaders (Windows, UKIs,
+  Linux kernels with their initrds, other EFI programs), Boot Loader Specification entries, the
+  tools row (shell, gdisk, memtest, reboot, shutdown, firmware, exit), `timeout` and
+  `default_selection` (including `+` for the last booted entry), keyboard, mouse and touch.
+- **Looks:** rEFInd/RefindPlus themes: banner, selection images, PNG font, icons, HiDPI scaling.
+- **Windows:** started through the firmware (`BootNext`), so the TPM measurements match a native
+  boot and BitLocker and attestation see no extra boot application.
+- **Legacy BIOS machines:** its own stage 1 in the MBR and OpenDuet as stage 2 (see NixOS below).
+- **NixOS and systemd:** a NixOS module, and systemd's Boot Loader Interface (`bootctl`,
+  `systemctl reboot --boot-loader-entry=`).
+- **Every rEFInd/RefindPlus token is accepted.** What Chasm doesn't do is written to `chasm.log`
+  and never stops the menu or a boot. [`COMPATIBILITY.md`](COMPATIBILITY.md) lists what is done,
+  what isn't, and where Chasm differs on purpose.
 
-[![License Type](https://img.shields.io/badge/GPL%203.0/Later-blue?label=copies)](https://github.com/RefindPlusRepo/RefindPlus/blob/GOPFix/INFO.txt)
+**Behaviour that differs from RefindPlus:**
 
-</div>
+- The countdown is only stopped by real input. Pointer reports with no movement or button change
+  are ignored, and pointer input in the menu's first 300 ms is ignored (some firmware mouse drivers
+  hand over a stale click as the menu opens). This is the bug Chasm was started to fix.
+- Choosing an entry shows a start screen (the entry's icon, centred, and "Starting <title>"),
+  then fades to black before the loader starts, so no menu is left in display memory for the OS
+  to flash.
+- Only what changed is redrawn (selection, countdown, pointer), and theme images are scaled once.
+- No text is printed over the menu; firmware consoles may draw it over the graphics. Instead,
+  `chasm.log` is written next to Chasm before each start: graphics outputs and modes, screen
+  updates, pointer reports per poll, special keys, what stopped the countdown, screenshots.
+- F10 saves a screenshot read back from the screen as `screenshot_NNN.bmp` next to Chasm; a camera
+  icon shows in the top-right corner for 1.5 s.
+- Tools whose program isn't installed are hidden.
+- `volume UUID <guid>` matches the GUID (RefindPlus reads the word `UUID` and falls back to its own
+  volume). See [`COMPATIBILITY.md`](COMPATIBILITY.md) and [`PLAN.md`](PLAN.md) for the rest.
 
-<br><br>
+## Layout
 
-## Overview
+`chasm-core` (`no_std`, all the logic, host-tested, `#![forbid(unsafe_code)]`), `chasm` (the
+`x86_64-unknown-uefi` program), `chasm-snapshots` (btrfs snapshot boots, [`SNAPSHOTS.md`](SNAPSHOTS.md)),
+`bios` (stage 1 for legacy BIOS machines), `payload` (test loaders), `vm` (QEMU + OVMF test
+harness), `nix` (package, NixOS module and tests). Plan, test seams and status: [`PLAN.md`](PLAN.md).
 
-RefindPlus is a fork of _`rEFInd`_ that provides extended functionality via enhancements and fixes that include several Apple Mac and UEFI-PC related items that may be of interest to anyone requiring a boot manager for Mac and PC.
+## Build
 
-> `'RefindPlus'` is a case-sensitive single word.
->
-> > [Standard]:- **RefindPlus** \
-> > [Lowercase]:- **refindplus** \
-> > [Uppercase]:- **REFINDPLUS**
->
-> It _MAY_ be abbreviated as '**RP**' or '**rp**'. \
-> It _SHALL NOT_ be split or otherwise mutated.
+```sh
+cargo build --release --target x86_64-unknown-uefi -p chasm
+# target/x86_64-unknown-uefi/release/chasm.efi
+```
 
-RefindPlus is particularly useful for those with additional configuration needs or that require advanced or otherwise non-standard (hence typically unavailable) options for running operating systems and uEFI utilities on Mac and PC.
+`rust-toolchain.toml` pins the toolchain and target, so `rustup` installs both. With Nix:
+`nix build .#chasm`.
 
-Some RefindPlus Features:
-- Maintains feature and configuration parity with `Upstream v0.14.2` base.
-- Provides options to [tag faulty RAM regions](https://github.com/RefindPlusRepo/RefindPlus/blob/GOPFix/BADRAM.md) as `unusable` to extend device life.
-- Provides protection against damage to vulnerable Mac nvRAM by UEFI Windows.
-- Emulates UEFI 2.x on EFI 1.x units to permit running UEFI 2.x utilities on such units.
-- Provides mitigation against boot failures and related issues on T2/TPM chipped units.
-- Provides PreBoot Configuration Screen on Apple Macs running GPUs without native EFI.
-- Extensive memory management improvements with associated speed and stability gains.
-- Accommodates BtrFS Snapshots, which are shown as SubScreen options when present.
-- Provides improved text display support for languages that require unicode text.
-- Identifies and automatically handles `Ventoy` instances if present.
-  - Rationalises binaries displayed.
-  - Displays available `os_ventoy` icon.
-- Includes troubleshooting (`DBG`/`NPT`) binaries for debugging.
-  - The standard release (`REL`) binary is for day to day use.
-- Fixes inability to print to screen on some Macs.
-  - This prevented receiving program messages or using utilities such as uEFI shell.
-- Provides NVMe capability, if required, via an inbuilt `NvmExpress` driver.
-  - Removes the need to load external drivers on units without native NVMe support.
-  - Basically allows working as if NVMe is natively supported by the firmware.
-- Provides APFS filesystem capability, if required, via an inbuilt `APFS JumpStart` driver.
-  - Removes the need to load external drivers on units without native APFS support.
-  - Additionally ensures matching APFS drivers for specific Mac OS versions are used.
-  - Basically allows working as if APFS is natively supported by the firmware.
-- Fully supports APFS filesystem requirements.
-  - This allows booting recent Mac OS versions from single named volumes.
-    - As opposed to generic and difficult to distinguish `PreBoot` volumes.
-    - Avoids compromising system integrity by otherwise requiring SIP to be disabled.
-  - This also allows booting `FileVault` encrypted volumes from single named volumes.
-    - As opposed to generic and difficult to distinguish `PreBoot` volumes.
+## Test
 
-## Installation
+`cargo test` runs the host tests and the VM tests. The VM tests need QEMU with OVMF, mtools and
+`nix-build`, which builds EDK2's USB mouse driver (OVMF doesn't ship one), a software TPM and the
+BIOS boot code, and fetches the pinned RefindPlus release the differential tests compare Chasm
+with. `nix flake check` adds the NixOS VM tests.
 
-A simple and direct way is to manually make the RefindPlus efi file a `UEFI Fallback File` by naming it accordingly, `BOOTx64.efi`, and placing this in the `UEFI Fallback Path` of a disk, `/EFI/BOOT`. The configuration file should be placed next to the RefindPlus efi file along with optional `drivers`, `tools`, and/or `icons` folders as required.
+Lints: `cargo clippy` (pedantic, `-D warnings`) with `--all-targets` for the host crates, and with
+`--target x86_64-unknown-uefi` for `chasm` and `chasm-payload`.
 
-> Only `x86_64` builds of RefindPlus are currently distributed and supported.
->
-> External ports can be slower than internal by an order of magnitude. \
-> HDD disks are slower than SSD/NVMe drives by an order of magnitude. \
-> Loading RefindPlus from external ports or HDD disks results in longer start times. \
-> Booting with external ports or HDD disks active typically results in longer start times.
+## Install
 
-[MyBootMgr](https://www.dakanji.com/creations/index.html) is recommended to automate installing RefindPlus when running Mac OS on Intel-based Macs. Alternatively, as the RefindPlus efi file can function as a drop-in replacement for the upstream efi file, [rEFInd](https://www.rodsbooks.com/refind/installing.html) can be installed first and its efi file replaced with the RefindPlus efi file (rename RefindPlus file to match). This allows installing RefindPlus on other compatible operating systems supported upstream. See the [Divergence](https://github.com/RefindPlusRepo/RefindPlus#divergence) section for how to enable `UEFI Secure Boot` (if required).
+Chasm lives in its own folder, `EFI\chasm\`, with its own `config.conf` (same name and format as
+rEFInd's and RefindPlus's). Coming from either: copy your `config.conf` and theme into
+`EFI\chasm\` and fix any absolute `/EFI/refind/...` paths in it.
 
-> [!NOTE]
->
-> MyBootMgr can optionally also be used to create a flexible and powerful `RefindPlus|OpenCore` chain-loading arrangement for MacPro3,1 to MacPro5,1 as well as for Xserve2,1 and Xserve3,1.
+1. Copy `chasm.efi` to `EFI/chasm/chasm_x64.efi` on the ESP.
+2. Sign it with your Secure Boot keys if Secure Boot is on (e.g. `sbctl sign -s`).
+3. Add a firmware boot entry for it (e.g. `efibootmgr --create --label Chasm --loader
+   '\EFI\chasm\chasm_x64.efi' ...`), keeping your previous boot manager as a fallback entry.
 
-Upstream post-release code updates are typically ported to RefindPlus as they happen and as such, the RefindPlus code base is usually at the state of the base upstream release version plus any such updates. The code base typically also includes updates for subsequent upstream release versions since the base version.
+On NixOS the module does all of this (below).
 
-> [!TIP]
->
-> Consider replacing upstream filesystem drivers with those packaged with RefindPlus as these are always either exactly the same as upstream versions or have had fixes applied.
+## NixOS
 
-RefindPlus will function with the upstream configuration file, `refind.conf`, but users may wish to replace this with the RefindPlus configuration file, `config.conf`, to configure the additional options provided by RefindPlus. A sample RefindPlus configuration file is available here: [config.conf-sample-Dev](https://github.com/RefindPlusRepo/RefindPlus/blob/GOPFix/config.conf-sample-Dev).
+The flake in this repo builds Chasm and provides a NixOS module,
+`boot.loader.chasm`, that makes Chasm a NixOS machine's boot manager in place
+of systemd-boot:
 
-> [!TIP]
->
-> RefindPlus-specific options can also simply be added to upstream configuration files.
+```nix
+{
+  inputs.chasm.url = "github:uairhahs/chasm";
 
-When run without activating RefindPlus-specific configuration options, as will be the case with unmodified upstream configuration files, a RefindPlus run will be equivalent to running the upstream version it is based on. That is, the additional options provided in RefindPlus must be actively enabled if they are required.
+  outputs = { nixpkgs, chasm, ... }: {
+    nixosConfigurations.example = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        chasm.nixosModules.chasm
+        {
+          boot.loader.chasm.enable = true;
+          boot.loader.efi.canTouchEfiVariables = true;
+        }
+      ];
+    };
+  };
+}
+```
 
-> [!NOTE]
->
-> This equivalence is subject to some differences such as outlined under the [Divergence Section](https://github.com/RefindPlusRepo/RefindPlus#divergence) below.
+On every switch the module copies Chasm to `EFI/chasm/` on the ESP, writes
+its `config.conf`, and writes a Boot Loader Specification entry for each
+generation and specialisation (`loader/entries/nixos-generation-N.conf`,
+kernels and initrds in `EFI/nixos/`). Chasm shows them as one "NixOS" entry
+with older generations in its submenu, and writes `loader/loader.conf`
+naming the current generation as the default. Options:
+`configurationLimit`, `installAsRemovable`, `defaultSelection`, `theme`,
+`extraFiles` (files to copy to the ESP, such as a UEFI shell for
+`showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`, and `bios`
+(below).
 
-## Additional Functionality
+**Machines with only a legacy BIOS** (a VPS, an old PC):
+`boot.loader.chasm.bios = { enable = true; device = "/dev/vda"; }` installs
+Chasm's boot code as GRUB lays out its own. Stage 1 (`bios/stage1.nasm`)
+replaces the first 440 bytes of the disk's MBR; the partition table stays.
+Stage 2 is OpenDuet, OpenCore's small UEFI environment (BSD-3-Clause,
+prebuilt from OpenCore's release). It goes as raw sectors in the BIOS boot
+partition on a GPT disk, or the gap before the first partition on an MBR
+disk: where GRUB keeps its `core.img`. OpenDuet reads the ESP (any FAT) and
+starts Chasm, installed there as `EFI/OC/OpenCore.efi`. The kernel then
+sees OpenDuet's UEFI, so `/sys/firmware/efi` exists. Moving a machine from
+GRUB is one switch: Chasm's install overwrites GRUB's two stages.
 
-RefindPlus-specific functionality can be configured using the tokens below. \
-Additional information is provided in the sample RefindPlus configuration file. \
-These tokens are included in `Section 1` of the sample RefindPlus configuration file.
+Chasm speaks systemd's Boot Loader Interface, so the usual tools work
+with it: `bootctl status` and `bootctl list` show Chasm and its entries,
+`bootctl set-default` and `bootctl set-oneshot` pick what starts next,
+and so does `systemctl reboot --boot-loader-entry=`. An older generation
+chosen that way starts from the NixOS entry itself.
 
-Token | Functionality
------ | -----
-badram_tag_list        |Allows providing a list of faulty memory regions to be marked as `unusable`
-badram_tag_mode        |Controls whether and how faulty memory regions are managed by the program
-badram_tag_wide        |Allows first trying a simpler, and faster, process for some tag modes
-continue_on_warning    |Proceed as if a key was pressed after screen warnings (for unattended boot)
-csr_dynamic            |Actively sets or unsets Apple's `Configurable Security Restrictions (CSR)`
-csr_normalise          |Removes the `APPLE_INTERNAL` CSR bit, when present, to permit OTA updates
-decline_help_icon      |Disables feature that may improve loading speed by preferring generic icons
-decline_help_size      |Disables feature that sets additional UI scaling for very high DPI screens
-decline_help_text      |Disables feature that sets screen text to complementary colours
-decouple_key_f10       |Unmaps the `F10` key from native screenshots (the `\` key remains mapped)
-disable_apfs_load      |Disables inbuilt provision of APFS filesystem capability
-disable_apfs_sync      |Disables feature allowing direct APFS/FileVault boot (without "PreBoot")
-disable_check_amfi     |Disables AMFI checks on Mac OS
-disable_check_compat   |Disables Mac OS version compatibility checks
-disable_exitlogo_clear |Disables clearing displayed exit logo images on exit screens
-disable_exitlogo_image |Disables display of exit logo images on exit screens
-disable_exitlogo_scale |Disables scaling displayed exit logo images on exit screens
-disable_pass_gop_thru  |Disables feature that provides GOP instance on UGA for some loading screens
-disable_legacy_sync    |Disables detailed identification of Mac legacy BIOS boot capability
-disable_nvram_paniclog |Disables the writing of Mac OS kernel panic logs to nvRAM
-disable_nvram_protect  |Disables blocking of potentially harmful write attempts to Legacy Mac nvRAM
-disable_reload_gop     |Disables the GOP OptionROM activation fix for EFI 1.x units
-disable_rescan_dxe     |Disables scanning for newly revealed DXE drivers when connecting handles
-disable_set_applefb    |Disables conditional provision of missing Apple framebuffers on Macs
-disable_set_consolegop |Disables feature that fixes some issues with GOP graphics on legacy units
-enable_esp_filter      |Prevents other ESPs other than the RefindPlus ESP being scanned for loaders
-force_trim             |Allows forcing `TRIM` on Third-Party SSDs on Macs
-hidden_icons_external  |Allows scanning for `.VolumeIcon` icons on external volumes
-hidden_icons_ignore    |Disables scanning for `.VolumeIcon` image icons if not required
-hidden_icons_prefer    |Prioritises `.VolumeIcon` and `.VolumeBadge` image icons when available
-icon_row_move          |Repositions the main screen icon rows (vertically)
-icon_row_tune          |Fine tunes the resulting `icon_row_move` outcome
-max_snapshots          |Allows configuring `BtrFS Snapshots` made available for booting
-mitigate_primed_buffer |Allows enhanced intervention to handle apparent primed keystroke buffers
-nvram_protect_ex       |Extends `NvramProtect`, if set, to Mac OS and `unknown` UEFI boots
-nvram_variable_limit   |Limits nvRAM write attempts to the specified variable size
-pass_uga_through       |Provides UGA instance on GOP to permit EFI Boot with modern GPUs
-persist_boot_args      |Overrides using vRAM (instead of nvRAM) for Mac OS boot argument items
-prefer_uga             |Prefers UGA use (when available) regardless of GOP availability
-ransom_drives          |Frees partitions locked by how certain firmware load inbuilt drivers
-renderer_direct_gop    |Provides a potentially improved GOP instance for certain GPUs
-renderer_text          |Provides a text renderer for text output when otherwise unavailable
-scale_ui               |Provides control of UI element scaling
-screen_rgb             |Allows setting arbitrary screen background colours
-set_boot_args          |Allows setting arbitrary Mac OS boot arguments
-supply_nvme            |Enables an inbuilt NvmExpress driver
-supply_uefi            |Enables feature that emulates UEFI 2.x support on EFI 1.x units
-sync_nvram             |Resets nvRAM settings, such as BlueTooth, on some boot types if required
-sync_trust             |Works around some `Boot Chain of Trust` issues with T2/TPM chipped units
-transient_boot         |Disables feature that selects the last booted loader by default
-unicode_collation      |Provides fine tuned support for languages that require unicode text
+Not yet: Secure Boot signing, initrd secrets (`boot.initrd.secrets`),
+boot counting.
 
-## Modified Functionality
-
-In addition to the new functionality listed above, the following upstream config tokens have been modified:
-- **"timeout":** The RefindPlus default is no timeout unless explicitly set via this config token.
-- **"use_nvram":** Variable storage is on the filesystem, not the nvRAM chip, unless explicitly set to do so via this config token.
-- **"use_graphics_for":** Additional options added:
-  - `tools` option to _enable_ graphics mode loading for such.
-  - `none` option to _disable_ graphics mode loading for everything.
-  - `everything` option to _enable_ graphics mode loading for everything.
-  - `SystemD`, `OpenCore`, and `Clover` can be set to load in graphics mode.
-- **"showtools":** Default setting changed and additional tool added:
-  - `clean_nvram` : Allows resetting nvRAM directly from RefindPlus.
-    - When run on Apple firmware, RefindPlus will additionally trigger nvRAM garbage collection.
-- **menuentry:** Additional `OSType` options added for manual stanzas:
-  - `RefitVariant`, `SystemD`, `OpenCore`, and `Clover` can be additionally defined.
-- **"follow_symlinks":** Accepts optional additional parameters:
-    - `follow_symlinks`: Symlinks always followed.
-    - `follow_symlinks ON`: Symlinks always followed.
-    - `follow_symlinks OFF`: Symlinks never followed.
-    - `follow_symlinks OFF "Vol_1,Vol_2"`: Symlinks followed unless on list.
-    - `follow_symlinks ON "Vol_9,Vol_10"`: Symlinks followed only if listed.
-- **"csr_values":** A value of `0` can be set as the `Enabled` value to allow `Over The Air (OTA)` updates on Mac OS 11.x (Big Sur) or newer with SIP enabled.
-  - This is equivalent to activating the `csr_normalise` token.
-- **"log_level":** Controls the native log format and an implementation of the upstream format.
-  - Levels 0, 1, or 2 can be specified.
-    - Level 0 activates the succinct native log format.
-    - Level 1 is broadly equivalent to the verbose upstream Level 4 format
-      - Upstream Levels 1 to 3 were dispensed with
-    - Level 2 is only exposed on `NOOPT` builds and outputs logs at a very detailed level
-      - The RefindPlus build script will create `NOOPT` builds when passed `ALL` or `NPT` via the `--build-type=XYZ` parameter
-        - Setting `ALL` adds an `NPT` file to the standard `REL` and `DBG` files created
-        - Setting `NPT` creates only that build file
-          - Applies to only setting `REL` or `DBG`
-        - Pass `--help` to the build script for guidance on options
-    - When Level 2 is not exposed, selected levels above `1` will be capped at Level 1
-    - When exposed, selected levels above `2` will be capped at Level 2
-  - Logging is never active on `REL` files (for day-to-day use).
-  - Logging is always active on `DBG` and `NPT` files (for trouble shooting).
-- **"resolution":** The `max` setting is redundant in RefindPlus, which always defaults to the maximum available resolution when a resolution is not specified or is not available for any other reason.
-- **"screensaver":** The screensaver cycles through a set of colours as opposed to a single grey colour.
-
-## Divergence
-
-Significant visible implementation differences vis-a-vis the upstream base are:
-- **UEFI Secure Boot:** RefindPlus binaries as from v0.14.2.AD include the `Secure Boot Advanced Targeting (SBAT)` section required by Shim v15.3/newer for secure boot support but require users to self-sign the binaries and to self-enrol the associated certificate.
-  - > The process [outlined upstream](https://www.rodsbooks.com/refind/secureboot.html#installation) for self-signing can be followed to enable support.
-  - > An adaptation of the process for RefindPlus is [provided here](https://github.com/RefindPlusRepo/RefindPlus/discussions/190#discussioncomment-10130431). Modify for newer releases as required.
-  - > Refer to [this summation](https://forum.manjaro.org/t/howto-enable-secure-boot-with-refind/121403/6) for further insight.
-- **GZipped Loaders:** RefindPlus only provides stub support for handling GZipped loaders as this is largely only relevant for units with ARM chips.
-  - > This stub support is only used for debug logging in RefindPlus and can be activated using the same `support_gzipped_loaders` setting as upstream.
-- **BtrFS Snapshots:** RefindPlus adds up to 10 `Snapshot instances` as submenu items, reachable by pressing `"F2"` or `"Insert"`, for Linux BtrFS entries.
-  - > Set the RefindPlus-specific `max_snapshots` setting to `0` to disable this feature or to a number from `1` to`99` to have that number of instances.
-- **Screenshots:** These are saved in the PNG format with a significantly smaller file size.
-  - > Additionally, the file naming is different and files are always saved to the same ESP as RefindPlus.
-- **UI Flags:** RefindPlus requires that any desired previously set `hideui` setting options are explicitly defined in supplementary/theme configuration files; as whenever the token is found in such files, the token setting is reset by RefindPlus to the specified option(s). The upstream implementation effectively adds new settings to any previously existing ones for this config token instead.
-  - > RefindPlus maintains consistency with how other config tokens are handled.
-- **UI Scaling:** WQHD monitors are correctly determined not to be HiDPI monitors and UI elements are not scaled up on such monitors when the RefindPlus-specific `scale_ui` setting is set to automatically detect the screen resolution. RefindPlus also scales UI elements down when low resolution screens (less than 1025px on the longest edge) are detected.
-  - > Additionally, UI elements on extremely high resolution screens (greater than 5999px on the longest edge) receive a `4X scaling` as opposed to the `2X scaling` applied for standard HiDPI screens.
-- **Loader Icons:** RefindPlus prefers `os_windows`/`boot_windows` icon files, if present, over `os_win`/`boot_win` files (and `win8` variants). Separately, RefindPlus prefers generic OS icons over custom icons by default (improves load speed). The upstream icon search implementation only loads a generic OS icons after a custom icon search has returned empty.
-  - > Activate the RefindPlus-specific `decline_help_icon` setting to keep the upstream implementation.
-- **GOP OptionROM Provision:** RefindPlus attempts to ensure that GOP is available, to permit modern GPUs on EFI 1.x units, by amending the `UEFI System Table` and reloading the GOP OptionROM. This is via an inbuilt `ReloadGOP` feature.
-  - > Activate the RefindPlus-specific `disable_reload_gop` setting to switch this feature off.
-- **Apple Framebuffer Provision:** RefindPlus defaults to always providing Apple framebuffers on Macs, when not available under certain circumstances. This is via an inbuilt `SetAppleFB` feature.
-  - > Activate the RefindPlus-specific `disable_set_applefb` setting to switch this feature off.
-- **APFS Filesystem Provision:** RefindPlus defaults to always providing APFS filesystem capability, when not available but is required, without a need to load an APFS driver. This is via an inbuilt `SupplyAPFS` feature.
-  - > Activate the RefindPlus-specific `disable_apfs_load` setting to switch this feature off.
-- **APFS PreBoot Volumes:** RefindPlus always synchronises APFS System and PreBoot partitions transparently such that the Preboot partitions of APFS volumes are always used to boot APFS formatted Mac OS. Hence, a single option for booting Mac OS on APFS volumes is presented in RefindPlus to provide maximum APFS compatibility. This is via an inbuilt `SyncAPFS` feature.
-  - > Activate the RefindPlus-specific `disable_apfs_sync` setting to switch this feature off.
-- **Mac nvRAM Protection:** RefindPlus always prevents UEFI Windows from saving certificates to Mac nvRAM as this can result in damage and, ultimately, an inability to boot anything on some Macs (typically Pre 2013 Vintage). Blocking these certificates does not impact the operation of UEFI Windows on such Macs. This filtering only happens when Apple firmware is detected and is not applied to other types of firmware. This is via an inbuilt `ProtectNVRAM` feature.
-  - > Activate the RefindPlus-specific `disable_nvram_protect` setting to switch this feature off.
-- **Mac Legacy BIOS Boot:** RefindPlus originally assumed all Macs were capable of legacy BIOS boot based on code that went in upstream back in 2012 when this was a reasonable default. However, some later Intel Macs do not support legacy BIOS boot and RefindPlus now attempts to categorise Macs to enable/disable legacy BIOS boot accordingly.
-  - > Activate the RefindPlus-specific `disable_legacy_sync` setting to keep the old assumption.
-- **Secondary Configuration Files:** While the upstream documentation prohibits including tertiary configuration files from secondary configuration files, there is no apparent mechanism enforcing this prohibition.
-  - > RefindPlus enforces the limitation for inclusion to secondary configuration files.
-- **Shortcut Keys:** RefindPlus does not allocate shortcut keys based on the operating system type/name as there is no way of knowing what would actually be allocate in most cases.
-  - > Keys are allocated based on display position in the order of `Key 1` to `Key Z`.
-  - > Alphabetic `Keys I and O` are not used, while Numeric `Key 0` is reserved for internal use.
-  - > Keys are not allocated to `Tools` apart from `Key A` for `About Refindplus` and `Key Z` for `System Shutdown`.
-- **Disabled Manual Stanzas:** The processing of a user configured boot stanza is halted, and the `Entry` object immediately discarded, once a `Disabled` setting is encountered. The outcome is the same as upstream, which always continues to create and return a fully built object that is later discarded in such cases. The approach adopted in RefindPlus allows for an optimised loading process particularly when such `Disabled` tokens are placed immediately after the `menuentry` line (see examples near the bottom of the `config.conf-sample` file).
-  - > This also applies to `submenuentry` items which can be enabled or disabled separately.
-- **Pointer Device Priority:** The upstream implementation of pointer device priority is based on how the `enable_mouse` and `enable_touch` pointer device control tokens appear in the configuration file(s) when both are active. The last pointer device control token read in the main configuration file and/or any supplementary/override configuration file will be used and the other disregarded. In RefindPlus however, `enable_touch` always takes priority when both tokens are active without regard to the order of appearance in the configuration file(s).
-  - > Keep `enable_touch` disabled, in addition to setting `enable_mouse`, to use a mouse in RefindPlus.
-
-## Roll Your Own
-
-Refer to [BUILDING.md](https://github.com/RefindPlusRepo/RefindPlus/blob/GOPFix/BUILDING.md) for build instructions.
-
-[CLICK HERE](https://github.com/RefindPlusRepo/RefindPlus/blob/GOPFix/README-Dev.md) for the ReadMe file related to the current (work in progress) code base.
+`nix flake check` runs two NixOS VM tests: a UEFI machine built with the
+module boots through Chasm, and a BIOS machine moves from GRUB to Chasm and
+boots through stage 1, OpenDuet and Chasm.

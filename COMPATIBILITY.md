@@ -1,41 +1,47 @@
-# Chasm (Rust): road to full parity
+# Chasm and rEFInd/RefindPlus configs
 
-The same three stages the author used for an earlier Rust port:
+Chasm reads rEFInd and RefindPlus configs and themes. This file says how far
+that goes.
 
-1. **Parity.** Everything RefindPlus does on a UEFI PC, Chasm (Rust) does too,
-   checked by tests. Where RefindPlus has a bug, Chasm (Rust) behaves the way
-   the docs say and the difference is written down.
-2. **Modularisation.** Once the behaviour is pinned by tests, split the code
-   into crates along the seams the parity work exposed (config, scanning,
-   menu, rendering, platform), each testable on the host.
-3. **Rust-specific improvements.** With the tests and the crates in place:
-   typed configuration instead of strings, no allocation in the input loop,
-   fuzzing of the config and image parsers, faster scanning, smaller binary.
+## The promise
 
-## Rules for the parity stage
+- **A rEFInd or RefindPlus `config.conf` and theme always load.** Every
+  RefindPlus config token is accepted (`chasm-core/tests/tokens.rs` checks
+  them all against RefindPlus's own parser's list). A token Chasm doesn't act
+  on is written to `chasm.log`, as unknown, not yet done, no effect on a PC,
+  or in the wrong place, and never stops the menu or a boot.
+- **Behaviour that differs on purpose is listed**, with the reason: below,
+  marked **Difference**, and in `README.md`.
+- **Differential VM tests** guard what can be seen from outside: the same
+  ESP, config and input go to stock RefindPlus (the pinned v0.14.2.AF release,
+  `vm/refindplus.nix`) and to Chasm, and the tests compare what each one
+  boots, stores in `PreviousBoot` or does with the countdown
+  (`vm/tests/parity.rs`).
 
-- Test first (the `tdd` skill), through the seams in `PLAN.md`.
-- **Differential VM tests** wherever the behaviour is visible from outside:
-  the same ESP, config and input go to RefindPlus (the C Chasm) and to
-  Chasm (Rust), and the tests compare what each one boots, stores or draws.
-  This is how the countdown, `PreviousBoot` and `volume` parity were checked.
-- Every RefindPlus config token is **accepted**: a config written for
-  RefindPlus never makes Chasm (Rust) fail. Tokens that have no effect on a
-  PC are accepted and logged, not silently dropped.
-- Scope is x86_64 UEFI PCs, which the VM (QEMU + OVMF) can test. Two groups
+## Scope
+
+- x86_64 UEFI PCs, which the VM (QEMU + OVMF) can test. Two groups of tokens
   are accepted but have no effect, because there is no hardware to test them
   on and they would be untested code:
   - **Mac-only:** listed under "Accepted, no effect" below.
-  - **Legacy BIOS (CSM) booting:** `scanfor hdbios,biosexternal,cd`,
-    `uefi_deep_legacy_scan`, `disable_legacy_sync`. (Chasm itself runs on
-    BIOS machines: see "Machines with only a legacy BIOS" below.)
+  - **Legacy BIOS (CSM) booting** of other systems: `scanfor
+    hdbios,biosexternal,cd`, `uefi_deep_legacy_scan`, `disable_legacy_sync`.
+    (Chasm itself runs on BIOS machines: see "Machines with only a legacy
+    BIOS" below.)
 - Filesystem drivers (ext4, btrfs, ...), `gptsync` and the MOK tools stay
-  separate EFI programs, as with RefindPlus; Chasm (Rust) loads and starts
-  them, it doesn't reimplement them.
+  separate EFI programs, as with RefindPlus; Chasm loads and starts them, it
+  doesn't reimplement them.
 
-## Checklist
+## Not a to-do list
 
-`[x]` done and tested, `[ ]` to do. Each area becomes one or more slices.
+Chasm started by aiming at everything RefindPlus does. Since the hard fork
+(`FORK.md`) it no longer chases that: the open items below are a record of
+what Chasm doesn't do. One gets done when someone needs it, test first, with
+a VM test for anything visible from outside.
+
+## What Chasm does
+
+`[x]` done and tested, `[ ]` not done.
 
 ### Config
 
@@ -257,7 +263,7 @@ that with the PCRs.
 Goal: Chasm boots machines whose firmware is a legacy BIOS (VPSes, old
 PCs), so a fleet can use one boot manager everywhere.
 
-- [x] Stage 1 (`rust/bios/stage1.nasm`), laid out as GRUB's `boot.img`: the
+- [x] Stage 1 (`bios/stage1.nasm`), laid out as GRUB's `boot.img`: the
       MBR's first 440 bytes, reading stage 2 by LBA from where the
       installer says (patched at offset 0x10), no filesystem involved
 - [x] Stage 2: OpenDuet (OpenCore's UEFI environment, BSD-3-Clause,

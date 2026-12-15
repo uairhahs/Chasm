@@ -1,3 +1,21 @@
+# Credits
+
+## Chasm
+
+Chasm (the Rust boot manager in this repository) is written by its author with AI assistance
+(Claude, Anthropic), test-first, from the behaviour and sources of the projects below. It is a
+derived work of them and under the same licence, GPL-3.0-or-later.
+
+- **OpenDuet** (OpenCore's UEFI environment, BSD-3-Clause) is stage 2 of Chasm's legacy-BIOS boot
+  path (`nix/openduet.nix`); its licence notice comes with it.
+
+## RefindPlus, rEFInd and rEFIt
+
+Chasm began as a fork of RefindPlus (Dayo Akanji and contributors), a fork of rEFInd (Roderick W.
+Smith), which grew out of rEFIt (Christoph Pfisterer). Their credits, as they were in RefindPlus
+v0.14.2.AF:
+
+```text
 ===================================================================
         RefindPlus is a fork of Roderick Smith's rEFInd
           You can get rEFInd at https://refind.sf.net
@@ -116,3 +134,4 @@ Icons and graphics:
   design concept, but to match the AwOken flat-with-drop-shadow style.
 
 * Additional icons were created by me, Roderick W. Smith.
+```
