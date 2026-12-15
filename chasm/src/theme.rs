@@ -16,7 +16,8 @@ pub struct Assets {
     pub theme: Theme,
     pub icons: Vec<Option<Image>>,
     pub tool_icons: Vec<Option<Image>>,
-    /// Chasm's emblem at the big icon size, for the About screen.
+    /// Chasm's emblem for the About screen, unless the built-in banner
+    /// already shows it.
     pub emblem: Option<Image>,
 }
 
@@ -48,23 +49,20 @@ pub fn load(
     };
     let (big_w, big_h) = tile(&layout.entries);
     let (small_w, small_h) = tile(&layout.tools);
-    let fill = config.banner_scale == BannerScale::FillScreen;
-    let banner = config.banner.as_deref().and_then(&mut png);
+    let theme_banner = config.banner.as_deref().and_then(&mut png);
     let builtin = |bytes: &[u8]| Image::decode_png(bytes);
     let (font, font_advances) = font(config.font.as_deref().and_then(&mut png), screen.1);
-    let screen_rgb = config.screen_rgb.unwrap_or(if banner.is_some() {
+    let screen_rgb = config.screen_rgb.unwrap_or(if theme_banner.is_some() {
         [0, 0, 0]
     } else {
         builtin::SCREEN_RGB
     });
+    let builtin_banner = theme_banner.is_none() && config.screen_rgb.is_none();
+    let (banner, banner_fill) = banner(config, theme_banner, screen, layout);
     let theme = Theme {
         screen_rgb,
-        banner: if fill {
-            fit(banner, screen.0, screen.1)
-        } else {
-            banner
-        },
-        banner_fill: fill,
+        banner,
+        banner_fill,
         selection_big: fit(
             config
                 .selection_big
@@ -120,8 +118,9 @@ pub fn load(
             fit(image, layout.small_icon, layout.small_icon)
         })
         .collect();
-    let about = layout.big_icon * 2; // the About screen's emblem
-    let emblem = fit(builtin(builtin::EMBLEM), about, about);
+    // The About screen's emblem; the built-in banner already shows it.
+    let about = layout.big_icon * 2;
+    let emblem = fit(builtin(builtin::EMBLEM), about, about).filter(|_| !builtin_banner);
     Assets {
         theme,
         icons,
@@ -152,4 +151,26 @@ fn builtin_icon(entry: &MenuEntry) -> Option<Image> {
         .chain(guess)
         .collect();
     Image::decode_png(builtin::entry_icon(&names))
+}
+
+/// The theme's banner, scaled to the screen with `banner_scale
+/// fillscreen`; with neither a banner nor `screen_rgb`, Chasm's own,
+/// drawn at the screen's size. Also whether it fills the screen.
+fn banner(
+    config: &Config,
+    theme: Option<Image>,
+    screen: (u32, u32),
+    layout: &Layout,
+) -> (Option<Image>, bool) {
+    let fill = config.banner_scale == BannerScale::FillScreen;
+    match theme {
+        Some(image) if fill => (Some(image.scaled(screen.0, screen.1)), true),
+        Some(image) => (Some(image), false),
+        None if config.screen_rgb.is_none() => {
+            let row_top = layout.entries.first().map_or(0, |r| r.y);
+            let mark = layout.big_icon * 5 / 8;
+            (Some(builtin::banner(screen, mark, row_top)), false)
+        }
+        None => (None, fill),
+    }
 }

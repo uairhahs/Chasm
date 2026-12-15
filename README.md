@@ -52,7 +52,7 @@ don't report problems with Chasm to them.
   <img src="docs/assets/screenshots/menu.png" alt="Chasm's menu in its built-in theme: Linux, Windows and an unknown loader, the tools row (About, Restart, Shutdown, Exit) and the selected entry's title" width="49%">
   <img src="docs/assets/screenshots/about.png" alt="Chasm's About screen: the emblem, version, credits, licence, firmware and screen size" width="49%">
 </p>
-<p align="center"><sub>The built-in theme and the About screen, captured in the QEMU test VM.</sub></p>
+<p align="center"><sub>The built-in theme and the About screen, captured in the QEMU test VM at 1920 x 1080.</sub></p>
 
 ## What it does
 
@@ -62,7 +62,9 @@ don't report problems with Chasm to them.
   `default_selection` (including `+` for the last booted entry), keyboard, mouse and touch.
 - **Looks:** rEFInd/RefindPlus themes: banner, selection images, PNG font, icons, HiDPI scaling.
   Whatever a theme leaves out (or everything, with no theme at all) comes from Chasm's built-in
-  theme: its own icons, selection, pointer and a proportional font (Saira), on a dark background.
+  theme: its own icons, selection, pointer and a proportional font (Saira), and, when the config
+  sets neither a banner nor `screen_rgb`, Chasm's banner: the canyon's terraces, a violet glow and
+  the emblem and wordmark above the entries.
 - **About screen:** the `about` tool (or `A`) shows Chasm's emblem, version, credits, licence,
   and the firmware and screen it is running on; any key or click goes back.
 - **Windows:** started through the firmware (`BootNext`), so the TPM measurements match a native

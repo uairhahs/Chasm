@@ -47,7 +47,7 @@ with and where it came from.
 | Firmware boot entry | "Chasm" | unchanged |
 | Log | `chasm.log`, `chasm.previous.log` | unchanged |
 | Version | `0.1.0` in Cargo, `-chasmN` for the C build | Chasm's own SemVer from `0.2.0`; the `-chasmN` scheme ends with the C build |
-| Default theme | none (a theme is required) | a built-in Chasm theme for whatever a theme leaves out: icons, selection, pointer, a proportional Saira font, a dark background (no banner) |
+| Default theme | none (a theme is required) | a built-in Chasm theme for whatever a theme leaves out: icons, selection, pointer, a proportional Saira font, and a banner (the canyon's terraces, a glow, the emblem and wordmark) |
 | About screen | not implemented | the emblem, "Chasm <version>", credits to RefindPlus, rEFInd and rEFIt, the licence, the firmware and screen |
 | Install folder | `EFI\chasm\` (NixOS module) or next to RefindPlus in `EFI\refind\` | `EFI\chasm\` everywhere, with its own `config.conf` (Decisions 1, 2) |
 | Logo | none | the emblem (a canyon in a ring) and the wordmark: README banner, About screen, `os_chasm` icon |
@@ -125,7 +125,7 @@ and tested.
    (`boot.loader.chasm`) are unchanged.
 8. **Identity.** The emblem and wordmark (README banner), a built-in theme
    compiled into Chasm for whatever a config's theme leaves out (icons,
-   selection, pointer, a proportional Saira font, a dark background), and
+   selection, pointer, a proportional Saira font, Chasm's banner), and
    an About screen (the `about` tool, or `A`).
 
 ## From parity to compatibility

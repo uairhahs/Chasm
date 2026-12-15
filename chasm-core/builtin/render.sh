@@ -16,6 +16,8 @@ for f in "$here"/svg/*.svg; do
         os_*)            size=256 ;;   # big icon, 2x
         selection_big)   size=288 ;;   # big tile = icon * 9/8
         selection_small) size=128 ;;   # small tile = icon * 4/3
+        wordmark)        # emblem and wordmark over the entry row, 2x
+            rsvg-convert -h 256 "$f" -o "$here/png/$name.png"; continue ;;
         *)               size=96 ;;    # tools and pointer, 2x
     esac
     rsvg-convert -w "$size" -h "$size" "$f" -o "$here/png/$name.png"

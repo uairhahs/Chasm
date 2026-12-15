@@ -165,9 +165,10 @@ a VM test for anything visible from outside.
 - [x] Built-in theme for whatever a config's theme leaves out: icons (by
       icon name, else guessed from `ostype` or the loader path, else
       `os_unknown`), selection images, pointer, a proportional font scaled
-      to the screen, and a dark background when there is neither
-      `screen_rgb` nor a banner. Chasm's own look, not rEFInd's.
-- [ ] Built-in banner (there is none; the background is a plain colour)
+      to the screen, and, when there is neither `screen_rgb` nor a banner,
+      Chasm's banner (drawn at the screen's size: the canyon's terraces, a
+      glow from below, the emblem and wordmark above the entry row).
+      Chasm's own look, not rEFInd's.
 - [ ] `banner_scale noscale` (crop or border)
 - [ ] `textonly`, `textmode`, `renderer_text`, text-mode menu
 - [ ] `hideui` values: `banner`, `label`, `singleuser`, `safemode`,

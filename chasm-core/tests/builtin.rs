@@ -275,3 +275,51 @@ fn manual_entries_get_a_built_in_icon_from_ostype_or_loader() {
     assert_eq!(guess_icon(None, Some(r"\EFI\tools\x.efi")), None);
     assert_eq!(guess_icon(Some('M'), None), None);
 }
+
+#[test]
+fn the_built_in_banner_has_terraces_a_glow_from_below_and_the_wordmark_above_the_row() {
+    let (w, h) = (1600, 1000);
+    let banner = builtin::banner((w, h), 80, 400);
+    assert_eq!((banner.width(), banner.height()), (w, h));
+    assert_eq!(banner.pixel(800, 2)[..3], BG, "plain at the top");
+    let strata = [29, 25, 35];
+    assert_eq!(banner.pixel(10, 200)[..3], strata, "a left terrace");
+    assert_eq!(banner.pixel(w - 10, 200)[..3], strata, "its mirror");
+    assert_eq!(
+        banner.pixel(600, 900)[..3],
+        strata,
+        "the lowest terrace steps in"
+    );
+    let floor = banner.pixel(800, h - 1);
+    assert!(
+        floor[2] > BG[2] + 50 && floor[0] > BG[0] + 30,
+        "violet glow at the floor: {floor:?}"
+    );
+    let higher = banner.pixel(800, 500);
+    assert!(higher[2] < floor[2], "fading upwards: {higher:?}");
+    let light = |y0: u32, y1: u32| {
+        (y0..y1)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| banner.pixel(x, y)[..3].iter().all(|&c| c > 150))
+            .count()
+    };
+    assert!(light(160, 240) > 500, "the wordmark, centred on y = 200");
+    assert_eq!(light(0, 150), 0, "nothing above it");
+    assert_eq!(light(250, h), 0, "nothing light below it");
+    let plain = builtin::banner((w, h), 0, 400);
+    assert_eq!(
+        (0..w)
+            .flat_map(|x| (160..240).map(move |y| (x, y)))
+            .filter(|&(x, y)| plain.pixel(x, y)[..3].iter().all(|&c| c > 150))
+            .count(),
+        0,
+        "no wordmark at size 0"
+    );
+}
+
+#[test]
+fn the_wordmark_is_256_px_high() {
+    let mark = decode(builtin::WORDMARK);
+    assert_eq!(mark.height(), 256);
+    assert!(mark.width() > mark.height() * 4, "a wide lockup");
+}

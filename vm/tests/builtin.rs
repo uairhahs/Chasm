@@ -1,6 +1,6 @@
 //! Seam: VM end-to-end, the built-in theme and the About screen. A config
-//! with no theme still gets a background, icons, a selection and text; the
-//! About tool shows Chasm's emblem and goes back to the same menu.
+//! with no theme still gets Chasm's banner, icons, a selection and text;
+//! the About tool shows Chasm's details and goes back to the same menu.
 
 use std::time::{Duration, Instant};
 
@@ -24,22 +24,12 @@ fn screen_until(vm: &mut Vm, scratch: &Scratch, ok: impl Fn(&Screen) -> bool) ->
     }
 }
 
-/// Pixels in the rectangle `(x, y, w, h)` that are not the background.
+/// Light pixels (icons and text) in the rectangle `(x, y, w, h)`; the
+/// banner's background, terraces and glow are all dark.
 fn inked(shot: &Screen, (x, y, w, h): (u32, u32, u32, u32)) -> usize {
     (y..y + h)
         .flat_map(|py| (x..x + w).map(move |px| (px, py)))
-        .filter(|&(px, py)| shot.pixel(px, py) != ABYSS)
-        .count()
-}
-
-/// Bright violet pixels: the lit floor of Chasm's emblem.
-fn violet(shot: &Screen) -> usize {
-    (0..shot.height)
-        .flat_map(|y| (0..shot.width).map(move |x| (x, y)))
-        .filter(|&(x, y)| {
-            let [r, g, b] = shot.pixel(x, y);
-            b > 220 && r > 140 && r < 230 && g < 200 && b > g + 30
-        })
+        .filter(|&(px, py)| shot.pixel(px, py).iter().all(|&c| c > 150))
         .count()
 }
 
@@ -59,12 +49,19 @@ fn boot(scratch: &Scratch, config: &str) -> Vm {
 }
 
 #[test]
-fn with_no_theme_the_built_in_one_draws_the_background_an_icon_and_the_title() {
+fn with_no_theme_the_built_in_one_draws_the_banner_an_icon_and_the_title() {
     let scratch = Scratch::new("builtin-theme");
     let config = "timeout 0\nscanfor manual\nmenuentry Alpha {\n    loader /EFI/payload/a.efi\n}\n";
     let mut vm = boot(&scratch, config);
     let shot = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == ABYSS);
     assert_eq!(shot.pixel(2, 2), ABYSS, "built-in background");
+    assert!(
+        inked(
+            &shot,
+            (0, 0, shot.width, u32::try_from(l_top(&shot)).unwrap())
+        ) > 500,
+        "the emblem and wordmark above the entry row"
+    );
     let size = (
         i32::try_from(shot.width).unwrap(),
         i32::try_from(shot.height).unwrap(),
@@ -88,23 +85,35 @@ fn with_no_theme_the_built_in_one_draws_the_background_an_icon_and_the_title() {
     );
 }
 
+/// Top of the entry row for one entry on `shot`'s screen.
+fn l_top(shot: &Screen) -> i32 {
+    let size = (
+        i32::try_from(shot.width).unwrap(),
+        i32::try_from(shot.height).unwrap(),
+    );
+    layout(size, 1, 0, None).entries[0].y
+}
+
 #[test]
-fn the_about_tool_shows_the_emblem_and_any_key_returns_to_the_same_menu() {
+fn the_about_tool_shows_chasm_s_details_and_any_key_returns_to_the_same_menu() {
     let scratch = Scratch::new("builtin-about");
     let config = "timeout 0\nscanfor manual\nshowtools about, shutdown\n\
                   menuentry Alpha {\n    loader /EFI/payload/a.efi\n}\n";
     let mut vm = boot(&scratch, config);
     let menu = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == ABYSS);
-    let menu_violet = violet(&menu);
+    // A band a quarter of the way in: empty on the menu (its tiles and title
+    // are near the centre), crossed by the About screen's long credit line.
+    let band = (
+        menu.width / 4,
+        menu.height / 4,
+        menu.width / 10,
+        menu.height / 2,
+    );
+    assert_eq!(inked(&menu, band), 0, "nothing light there on the menu");
 
     vm.key("a");
-    let about = screen_until(&mut vm, &scratch, |s| violet(s) > menu_violet + 200);
-    assert!(
-        violet(&about) > menu_violet + 200,
-        "the emblem's violet floor: {} on About, {menu_violet} on the menu",
-        violet(&about)
-    );
-    assert_eq!(about.pixel(2, 2), ABYSS, "About keeps the background");
+    let about = screen_until(&mut vm, &scratch, |s| inked(s, band) > 0);
+    assert!(inked(&about, band) > 50, "About's credit line");
 
     vm.key("esc");
     let same = |s: &Screen| {
