@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="144" height="144">
+<defs>
+<clipPath id="os_chasm-c"><circle cx="32" cy="32" r="24.5"/></clipPath>
+<linearGradient id="os_chasm-g" x1="0" y1="58" x2="0" y2="6" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#E4D7FF"/><stop offset=".45" stop-color="#A88BFA"/><stop offset="1" stop-color="#A88BFA" stop-opacity="0"/></linearGradient>
+</defs>
+<circle cx="32" cy="32" r="31" fill="#151217"/>
+<g clip-path="url(#os_chasm-c)"><path fill="url(#os_chasm-g)" d="M21 6 H43 L35 58 H29 Z"/><g fill="#D9D3E3"><rect x="0" y="9" width="21" height="10"/><rect x="0" y="21" width="24" height="10"/><rect x="0" y="33" width="27" height="10"/><rect x="0" y="45" width="29" height="14"/><rect x="43" y="9" width="21" height="10"/><rect x="40" y="21" width="24" height="10"/><rect x="37" y="33" width="27" height="10"/><rect x="35" y="45" width="29" height="14"/></g></g>
+<circle cx="32" cy="32" r="29" fill="none" stroke="#D9D3E3" stroke-width="2.5"/>
+</svg>

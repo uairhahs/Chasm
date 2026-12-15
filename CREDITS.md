@@ -8,6 +8,11 @@ derived work of them and under the same licence, GPL-3.0-or-later.
 
 - **OpenDuet** (OpenCore's UEFI environment, BSD-3-Clause) is stage 2 of Chasm's legacy-BIOS boot
   path (`nix/openduet.nix`); its licence notice comes with it.
+- **Saira** (Omnibus-Type, SIL Open Font License 1.1) is the built-in theme's font. The font strip
+  compiled into Chasm, `chasm-core/builtin/png/font.png`, is made from it by
+  `chasm-core/builtin/font.py`; the licence is `chasm-core/builtin/OFL-Saira.txt`.
+- **The built-in theme** (emblem, wordmark, icons, selection and pointer, in `chasm-core/builtin/`
+  and `docs/assets/`) is Chasm's own and under the same licence as the code.
 
 ## RefindPlus, rEFInd and rEFIt
 

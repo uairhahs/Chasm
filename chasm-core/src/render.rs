@@ -283,33 +283,80 @@ pub struct Theme {
     /// Font strip: 96 equal cells for ASCII 32..=126 plus one for anything else.
     /// Only its alpha is used, as ink coverage.
     pub font: Option<Image>,
+    /// How far each glyph of `font` advances, in pixels, for a proportional
+    /// font (the built-in one, whose glyphs sit against the left edge of
+    /// their cells); `None` for a rEFInd strip, whose glyphs each advance
+    /// one cell.
+    pub font_advances: Option<Vec<u32>>,
     /// Mouse pointer, drawn at pointer size with its top-left at the cursor.
     pub pointer: Option<Image>,
 }
 
-const FONT_CELLS: u32 = 96;
+/// Cells in a font strip: ASCII 32..=126 plus one for anything else.
+pub const FONT_CELLS: u32 = 96;
 
-/// Draw `text` with the font strip `font`, centred on `centre_x`, top at `y`,
-/// in `ink`, only inside `clip`.
+/// A font strip and its spacing: what text is drawn with.
+#[derive(Clone, Copy)]
+struct Text<'a> {
+    strip: &'a Image,
+    advances: Option<&'a [u32]>,
+}
+
+impl<'a> Text<'a> {
+    fn of(theme: &'a Theme) -> Option<Self> {
+        theme.font.as_ref().map(|strip| Self {
+            strip,
+            advances: theme.font_advances.as_deref(),
+        })
+    }
+
+    fn cell(self) -> u32 {
+        self.strip.width / FONT_CELLS
+    }
+
+    fn index(c: char) -> u32 {
+        match u32::from(c) {
+            n @ 32..=126 => n - 32,
+            _ => FONT_CELLS - 1,
+        }
+    }
+
+    fn advance(self, c: char) -> u32 {
+        let i = usize::try_from(Self::index(c)).unwrap_or(0);
+        self.advances
+            .and_then(|a| a.get(i).copied())
+            .unwrap_or_else(|| self.cell())
+    }
+
+    /// Width of `text` in pixels.
+    fn width(self, text: &str) -> u32 {
+        text.chars().map(|c| self.advance(c)).sum()
+    }
+
+    /// Width of `text` in whole cells, for layouts that count characters.
+    fn cells(self, text: &str) -> usize {
+        usize::try_from(self.width(text).div_ceil(self.cell().max(1))).unwrap_or(0)
+    }
+}
+
+/// Draw `text` with `font`, centred on `centre_x`, top at `y`, in `ink`,
+/// only inside `clip`.
 fn draw_text(
     fb: &mut Image,
-    font: &Image,
+    font: Text,
     text: &str,
     (centre_x, y): (i32, i32),
     ink: [u8; 3],
     clip: Rect,
 ) {
-    let cell = font.width / FONT_CELLS;
-    let chars = u32::try_from(text.chars().count()).unwrap_or(0);
-    let mut x = centre_x - to_i32(chars * cell) / 2;
+    let cell = font.cell();
+    let strip = font.strip;
+    let mut x = centre_x - to_i32(font.width(text)) / 2;
     for c in text.chars() {
-        let index = match u32::from(c) {
-            n @ 32..=126 => n - 32,
-            _ => FONT_CELLS - 1,
-        };
-        for gy in 0..font.height {
+        let index = Text::index(c);
+        for gy in 0..strip.height {
             for gx in 0..cell {
-                let a = font.pixel(index * cell + gx, gy)[3];
+                let a = strip.pixel(index * cell + gx, gy)[3];
                 if a > 0 {
                     fb.blend_in(
                         x + to_i32(gx),
@@ -320,7 +367,7 @@ fn draw_text(
                 }
             }
         }
-        x += to_i32(cell);
+        x += to_i32(font.advance(c));
     }
 }
 
@@ -383,9 +430,9 @@ pub fn submenu_layout(
     theme: &Theme,
     sub: &Submenu,
 ) -> Option<crate::layout::SubLayout> {
-    let font = theme.font.as_ref()?;
-    let cell = (font.width / FONT_CELLS, font.height);
-    let rows: Vec<usize> = sub.rows.iter().map(|r| r.chars().count()).collect();
+    let font = Text::of(theme)?;
+    let cell = (font.cell(), font.strip.height);
+    let rows: Vec<usize> = sub.rows.iter().map(|r| font.cells(r)).collect();
     let icon = if sub.icon.is_some() {
         layout.big_icon
     } else {
@@ -394,7 +441,7 @@ pub fn submenu_layout(
     Some(crate::layout::submenu(
         (to_i32(size.0), to_i32(size.1)),
         cell,
-        sub.title.chars().count(),
+        font.cells(sub.title),
         &rows,
         icon,
     ))
@@ -402,7 +449,7 @@ pub fn submenu_layout(
 
 /// Draw the open submenu inside `clip`.
 fn render_submenu(fb: &mut Image, layout: &Layout, theme: &Theme, sub: &Submenu, clip: Rect) {
-    let Some(font) = &theme.font else {
+    let Some(font) = Text::of(theme) else {
         return;
     };
     let Some(l) = submenu_layout((fb.width, fb.height), layout, theme, sub) else {
@@ -413,10 +460,8 @@ fn render_submenu(fb: &mut Image, layout: &Layout, theme: &Theme, sub: &Submenu,
         fb.fill(window, [r, g, b, 255]);
     }
     let ink = ink_for(theme.screen_rgb);
-    let cell = font.width / FONT_CELLS;
-    let left = |x: i32, text: &str| {
-        x + to_i32(u32::try_from(text.chars().count()).unwrap_or(0) * cell) / 2
-    };
+    let cell = font.cell();
+    let left = |x: i32, text: &str| x + to_i32(font.width(text)) / 2;
     draw_text(
         fb,
         font,
@@ -441,10 +486,64 @@ fn render_submenu(fb: &mut Image, layout: &Layout, theme: &Theme, sub: &Submenu,
     if sub.hints {
         let centre = to_i32(fb.width) / 2;
         for (i, hint) in SUB_HINTS.iter().enumerate() {
-            let y = l.hints_y + line_height(font) * i32::try_from(i).unwrap_or(0);
+            let y = l.hints_y + line_height(font.strip) * i32::try_from(i).unwrap_or(0);
             draw_text(fb, font, hint, (centre, y), ink, clip);
         }
     }
+}
+
+/// The theme's background colour and banner, inside `clip`.
+fn background(fb: &mut Image, theme: &Theme, clip: Rect) {
+    let [r, g, b] = theme.screen_rgb;
+    fb.fill(clip, [r, g, b, 255]);
+    if let Some(banner) = &theme.banner {
+        if theme.banner_fill {
+            let size = (fb.width, fb.height);
+            fb.draw_fit_in(banner, 0, 0, size, clip);
+        } else {
+            let x = (to_i32(fb.width) - to_i32(banner.width)) / 2;
+            let y = (to_i32(fb.height) - to_i32(banner.height)) / 2;
+            fb.draw_in(banner, x, y, clip);
+        }
+    }
+}
+
+/// The About screen's content.
+#[derive(Debug, Clone, Copy)]
+pub struct About<'a> {
+    /// Chasm's emblem, drawn at its own size.
+    pub emblem: Option<&'a Image>,
+    /// Centred under the emblem, one per line; an empty one leaves a gap.
+    pub lines: &'a [&'a str],
+    /// Near the bottom: how to go back.
+    pub hint: &'a str,
+}
+
+/// Paint the About screen into `fb`: the theme's background, the emblem,
+/// `lines` under it and the hint near the bottom, the block centred.
+pub fn render_about(fb: &mut Image, theme: &Theme, about: &About) {
+    let clip = fb.bounds();
+    background(fb, theme, clip);
+    let font = Text::of(theme);
+    let line = font.map_or(0, |f| line_height(f.strip));
+    let size = about.emblem.map_or(0, |e| to_i32(e.height));
+    let lines = i32::try_from(about.lines.len()).unwrap_or(0);
+    let top = (to_i32(fb.height) - (size + line * (lines + 1))) / 2;
+    let centre = to_i32(fb.width) / 2;
+    if let Some(emblem) = about.emblem {
+        fb.draw_in(emblem, centre - to_i32(emblem.width) / 2, top, clip);
+    }
+    let Some(font) = font else {
+        return;
+    };
+    let ink = ink_for(theme.screen_rgb);
+    let mut y = top + size + line;
+    for text in about.lines {
+        draw_text(fb, font, text, (centre, y), ink, clip);
+        y += line;
+    }
+    let bottom = to_i32(fb.height) - line * 2;
+    draw_text(fb, font, about.hint, (centre, bottom), ink, clip);
 }
 
 /// Paint the whole menu into `fb`.
@@ -459,18 +558,7 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
     let Some(clip) = area.intersect(fb.bounds()) else {
         return;
     };
-    let [r, g, b] = theme.screen_rgb;
-    fb.fill(clip, [r, g, b, 255]);
-    if let Some(banner) = &theme.banner {
-        if theme.banner_fill {
-            let size = (fb.width, fb.height);
-            fb.draw_fit_in(banner, 0, 0, size, clip);
-        } else {
-            let x = (to_i32(fb.width) - to_i32(banner.width)) / 2;
-            let y = (to_i32(fb.height) - to_i32(banner.height)) / 2;
-            fb.draw_in(banner, x, y, clip);
-        }
-    }
+    background(fb, theme, clip);
     if let Some(sub) = &scene.submenu {
         render_submenu(fb, layout, theme, sub, clip);
         if scene.notice {
@@ -538,7 +626,7 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
     }
     let centre = to_i32(fb.width) / 2;
     let ink = ink_for(theme.screen_rgb);
-    if let (Some(font), Some(title)) = (&theme.font, title(scene)) {
+    if let (Some(font), Some(title)) = (Text::of(theme), title(scene)) {
         if scene.starting {
             let text = alloc::format!("Starting {title}");
             draw_text(fb, font, &text, (centre, layout.text_y), ink, clip);
@@ -546,9 +634,9 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
             draw_text(fb, font, title, (centre, layout.text_y), ink, clip);
         }
     }
-    if let (Some(font), Some(secs), false) = (&theme.font, scene.countdown, scene.starting) {
+    if let (Some(font), Some(secs), false) = (Text::of(theme), scene.countdown, scene.starting) {
         let text = alloc::format!("{} in {secs} Seconds", scene.countdown_label);
-        let y = layout.text_y + line_height(font);
+        let y = layout.text_y + line_height(font.strip);
         draw_text(fb, font, &text, (centre, y), ink, clip);
     }
     if scene.notice {

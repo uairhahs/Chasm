@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod bli;
 pub mod bls;
 pub mod bootnext;
+pub mod builtin;
 pub mod config;
 pub mod layout;
 pub mod linux;

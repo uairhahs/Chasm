@@ -91,6 +91,30 @@ pub enum Event {
     Touch { x: i32, y: i32, down: bool },
 }
 
+/// Whether input closes the About screen: any key but F10 (which takes a
+/// screenshot of it), or a click or touch that starts after the screen
+/// opened (the button or finger that chose About may still be down).
+#[derive(Debug, Default)]
+pub struct AboutClose {
+    released: bool,
+}
+
+impl AboutClose {
+    /// `true` when `event` closes the screen.
+    pub fn on(&mut self, event: &Event) -> bool {
+        match *event {
+            Event::Tick { .. } | Event::Key(Key::Screenshot) => false,
+            Event::Key(_) => true,
+            Event::Pointer(PointerReport { left: down, .. }) | Event::Touch { down, .. } => {
+                if !down {
+                    self.released = true;
+                }
+                down && self.released
+            }
+        }
+    }
+}
+
 /// What the caller should do after an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -536,18 +560,23 @@ pub fn direct_boot(key: Option<Key>, shortcuts: &[(char, Item)], default: Item) 
 }
 
 /// RefindPlus `Main/scan.c` shortcut keys: digits 1-9 for the first nine
-/// entries, `Z` for Shutdown. (RefindPlus also gives `A` to About, which
-/// Chasm doesn't have, and letters to entries past the ninth.)
+/// entries, `Z` for Shutdown and `A` for About. (RefindPlus also gives
+/// letters to entries past the ninth.)
 #[must_use]
 pub fn shortcuts(entries: usize, tools: &[crate::config::Tool]) -> Vec<(char, Item)> {
     let digits = (0..entries.min(9)).map(|i| {
         let digit = char::from_digit(u32::try_from(i + 1).unwrap_or(0), 10).unwrap_or('0');
         (digit, Item::Entry(i))
     });
-    let tools = tools
-        .iter()
-        .position(|t| *t == crate::config::Tool::Shutdown)
-        .map(|i| ('Z', Item::Tool(i)));
+    let tool = |tool, key| {
+        tools
+            .iter()
+            .position(|t| *t == tool)
+            .map(|i| (key, Item::Tool(i)))
+    };
+    let tools = tool(crate::config::Tool::Shutdown, 'Z')
+        .into_iter()
+        .chain(tool(crate::config::Tool::About, 'A'));
     digits.chain(tools).collect()
 }
 

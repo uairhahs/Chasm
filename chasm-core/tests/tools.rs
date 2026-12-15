@@ -51,6 +51,7 @@ fn each_tool_maps_to_its_action() {
     assert_eq!(tools::action(Tool::Shutdown), Action::Shutdown);
     assert_eq!(tools::action(Tool::Firmware), Action::Firmware);
     assert_eq!(tools::action(Tool::Exit), Action::Exit);
+    assert_eq!(tools::action(Tool::About), Action::About);
     assert_eq!(tools::action(Tool::Shell), Action::Launch);
 }
 

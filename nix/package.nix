@@ -20,6 +20,7 @@ let
       ../chasm
       ../chasm-core/Cargo.toml
       ../chasm-core/src
+      ../chasm-core/builtin/png # the built-in theme, compiled in
       ../chasm-snapshots/Cargo.toml
       ../chasm-snapshots/src
       ../payload

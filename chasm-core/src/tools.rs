@@ -18,6 +18,8 @@ pub enum Action {
     Firmware,
     /// Return to the firmware's boot manager.
     Exit,
+    /// Show the About screen.
+    About,
     /// Not supported by chasm; never shown.
     Unsupported,
 }
@@ -88,7 +90,7 @@ pub fn action(tool: Tool) -> Action {
         Tool::Shutdown => Action::Shutdown,
         Tool::Firmware => Action::Firmware,
         Tool::Exit => Action::Exit,
-        Tool::About => Action::Unsupported,
+        Tool::About => Action::About,
     }
 }
 

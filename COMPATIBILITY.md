@@ -137,8 +137,8 @@ a VM test for anything visible from outside.
       menu they only stop the countdown, as there is nothing to rescan).
       Chasm used to start the selection on Space; RefindPlus never did.
 - [x] `\` takes a screenshot, like F10
-- [x] Digits 1-9 start the first nine entries; `Z` starts Shutdown
-- [ ] Letters for entries past the ninth; `A` for About (no About yet)
+- [x] Digits 1-9 start the first nine entries; `Z` starts Shutdown; `A` opens About
+- [ ] Letters for entries past the ninth
 - [x] Submenus on screen for `submenuentry` (Tab, `+`, Insert, F2): the
       entry with its default options, each submenu entry, then "Return to
       Main Menu", laid out as RefindPlus's `ComputeSubScreenWindowSize`;
@@ -151,7 +151,9 @@ a VM test for anything visible from outside.
 - [ ] `max_tags` scrolling rows
 - [ ] `screensaver`
 - [ ] `transient_boot`
-- [ ] Help/about screen (`about` tool)
+- [x] About screen (`about` tool): Chasm's emblem, version, credits,
+      licence, firmware and screen size; any key but F10, or a new click or
+      touch, returns to the menu. Chasm's own text, not RefindPlus's.
 - [ ] On-screen notices, `continue_on_warning`
 - [ ] `mitigate_primed_buffer` (documented in RefindPlus's sample config, but
       its parser never reads it)
@@ -160,7 +162,12 @@ a VM test for anything visible from outside.
 
 - [x] GOP, `resolution`, theme images, font strip, banner fill-scale,
       `selection_big/small`, `icons_dir`, `mouse_size`, HiDPI scaling, `screen_rgb`
-- [ ] Built-in banner, icons and font for configs without a theme
+- [x] Built-in theme for whatever a config's theme leaves out: icons (by
+      icon name, else guessed from `ostype` or the loader path, else
+      `os_unknown`), selection images, pointer, a proportional font scaled
+      to the screen, and a dark background when there is neither
+      `screen_rgb` nor a banner. Chasm's own look, not rEFInd's.
+- [ ] Built-in banner (there is none; the background is a plain colour)
 - [ ] `banner_scale noscale` (crop or border)
 - [ ] `textonly`, `textmode`, `renderer_text`, text-mode menu
 - [ ] `hideui` values: `banner`, `label`, `singleuser`, `safemode`,
@@ -175,8 +182,8 @@ a VM test for anything visible from outside.
 
 ### Tools (`showtools`)
 
-- [x] `shell`, `gdisk`, `memtest`, `reboot`, `shutdown`, `firmware`, `exit`
-- [ ] `about`, `hidden_tags`, `bootorder`, `fwupdate`, `mok_tool`,
+- [x] `shell`, `gdisk`, `memtest`, `reboot`, `shutdown`, `firmware`, `about`, `exit`
+- [ ] `hidden_tags`, `bootorder`, `fwupdate`, `mok_tool`,
       `netboot`, `install`, `windows_recovery`
 - [ ] `also_scan_tool_dirs`, `dont_scan_tools`, `firmware_bootnum`
 

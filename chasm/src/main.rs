@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use chasm_core::bli;
+use chasm_core::builtin;
 use chasm_core::config::{self, Config, Tool};
 use chasm_core::layout::{Layout, layout};
 use chasm_core::menu::{
@@ -169,7 +170,7 @@ fn show_menu(
     config: &Config,
     tools: &[(Tool, Option<String>)],
     default: usize,
-    mut startup_notes: Vec<String>,
+    startup_notes: Vec<String>,
 ) -> Result<(), String> {
     let (dir, vars) = (paths.dir, paths.vars);
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
@@ -187,9 +188,7 @@ fn show_menu(
     let mut menu = new_menu(config, &geometry, default, screen, &shown);
     let (mut mice, mut touch) = open_pointers(config, screen);
     announce(config, tools.len(), &mice, &touch, size);
-    let mut keys = KeyLog::default();
-    keys.notes.extend(config.ignored_lines());
-    keys.notes.append(&mut startup_notes);
+    let mut keys = KeyLog::new(config, startup_notes);
     let tool_titles: Vec<&str> = tools.iter().map(|(tool, _)| tool.title()).collect();
     let submenus = Submenus::new(config);
     let sub_rows = submenus.rows();
@@ -201,18 +200,10 @@ fn show_menu(
         submenus: &submenus,
         sub_rows: &sub_rows,
         hints: !config.hide_hints,
-        countdown_label: if config.shutdown_after_timeout {
-            "Shutdown"
-        } else {
-            "Automatic Boot"
-        },
+        countdown_label: countdown_label(config),
     };
     let mut redraw = true;
-    let mut painter = Painter {
-        frame: Image::solid(size.0, size.1, [0, 0, 0, 255]),
-        drawn: None,
-        shown_pointer: None,
-    };
+    let mut painter = Painter::new(size);
     loop {
         if redraw && let Some(display) = display.as_mut() {
             let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
@@ -233,10 +224,15 @@ fn show_menu(
                 if let (Item::Entry(i) | Item::Sub(i, _), false) = (item, config.use_nvram) {
                     remember(fs, vars, titles[i]);
                 }
-                if let Item::Tool(t) = item
-                    && tools[t].0 == Tool::Exit
-                {
-                    return Ok(());
+                match item {
+                    Item::Tool(t) if tools[t].0 == Tool::Exit => return Ok(()),
+                    Item::Tool(t) if tools[t].0 == Tool::About => {
+                        let input = (&mut keys, &mut mice, &mut touch);
+                        about(display.as_mut(), &mut painter, &look, (fs, dir), input);
+                        redraw = true;
+                        continue;
+                    }
+                    _ => {}
                 }
                 let through_firmware = match item {
                     Item::Entry(i) if config.sync_trust.applies_to(&config.entries[i]) => {
@@ -270,6 +266,54 @@ fn show_menu(
             }
             Outcome::Redraw => redraw = true,
             Outcome::Wait => {}
+        }
+    }
+}
+
+/// What the countdown leads to (RefindPlus `TimeoutText`).
+fn countdown_label(config: &Config) -> &'static str {
+    if config.shutdown_after_timeout {
+        "Shutdown"
+    } else {
+        "Automatic Boot"
+    }
+}
+
+/// The About screen's lines for a screen of `size`, with this machine's
+/// firmware.
+fn about_text(size: (u32, u32)) -> Vec<String> {
+    let firmware = format!(
+        "{} {}.{:02}",
+        system::firmware_vendor(),
+        system::firmware_revision() >> 16,
+        system::firmware_revision() & 0xffff
+    );
+    let uefi = format!("{}", system::uefi_revision());
+    builtin::about_lines(env!("CARGO_PKG_VERSION"), &firmware, &uefi, size)
+}
+
+/// Show the About screen until input closes it (F10 still saves a
+/// screenshot of it). Without a display there is nothing to show.
+fn about(
+    display: Option<&mut screen::Screen>,
+    painter: &mut Painter,
+    look: &Look,
+    (fs, dir): (&mut FileSystem, &str),
+    (keys, mice, touch): (&mut KeyLog, &mut Mice, &mut Touch),
+) {
+    let Some(display) = display else {
+        return;
+    };
+    painter.show_about(display, look);
+    let mut close = menu::AboutClose::default();
+    loop {
+        let mut events = Vec::new();
+        read_keys(fs, dir, Some(&mut *display), keys, &mut events);
+        mice.poll(&mut events);
+        touch.poll(&mut events);
+        boot::stall(POLL);
+        if events.iter().any(|e| close.on(e)) {
+            return;
         }
     }
 }
@@ -537,6 +581,15 @@ struct KeyLog {
 }
 
 impl KeyLog {
+    /// A log that starts with the config's ignored lines and `notes` from
+    /// start-up.
+    fn new(config: &Config, mut notes: Vec<String>) -> Self {
+        let mut log = Self::default();
+        log.notes.extend(config.ignored_lines());
+        log.notes.append(&mut notes);
+        log
+    }
+
     /// Hand one poll's `events` to the menu; if they stopped the countdown
     /// without starting anything, remember which input did it.
     fn poll(&mut self, menu: &mut Menu, events: &[Event]) -> Outcome {
@@ -714,6 +767,30 @@ impl Painter {
         if let Some(display) = display {
             self.paint(display, menu, None, (true, false), look);
         }
+    }
+
+    fn new(size: (u32, u32)) -> Self {
+        Self {
+            frame: Image::solid(size.0, size.1, [0, 0, 0, 255]),
+            drawn: None,
+            shown_pointer: None,
+        }
+    }
+
+    /// The About screen, over the whole display. The menu is repainted in
+    /// full afterwards.
+    fn show_about(&mut self, display: &mut screen::Screen, look: &Look) {
+        let text = about_text(display.size());
+        let lines: Vec<&str> = text.iter().map(String::as_str).collect();
+        let about = render::About {
+            emblem: look.assets.emblem.as_ref(),
+            lines: &lines,
+            hint: builtin::ABOUT_HINT,
+        };
+        render::render_about(&mut self.frame, &look.assets.theme, &about);
+        display.show_at(&self.frame, 0, 0);
+        self.drawn = None;
+        self.shown_pointer = None;
     }
 
     /// Fade what is on screen to black, so a graphics hand-over shows black
@@ -1293,6 +1370,7 @@ fn start(
                     .map_err(|e| format!("cannot set OsIndications: {e}"))?;
                     return reset(ResetType::COLD);
                 }
+                Action::About => return Err("the About screen opens from the menu".into()),
                 Action::Exit | Action::Unsupported => return Ok(()),
             }
         }

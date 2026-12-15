@@ -114,10 +114,9 @@ fn back_on_the_main_menu_only_stops_the_countdown() {
 }
 
 /// RefindPlus `Main/scan.c`: digits 1-9 go to the first nine entries in
-/// the top row, in order; Shutdown gets `Z` (and About `A`, which Chasm
-/// doesn't have).
+/// the top row, in order; Shutdown gets `Z` and About `A`.
 #[test]
-fn shortcuts_are_digits_for_the_first_nine_entries_and_z_for_shutdown() {
+fn shortcuts_are_digits_for_the_first_nine_entries_z_for_shutdown_and_a_for_about() {
     use chasm_core::config::Tool;
     use chasm_core::menu::shortcuts;
     let s = shortcuts(11, &[Tool::Reboot, Tool::Shutdown]);
@@ -126,4 +125,7 @@ fn shortcuts_are_digits_for_the_first_nine_entries_and_z_for_shutdown() {
     assert!(!s.iter().any(|&(_, item)| item == Item::Entry(9)));
     assert!(s.contains(&('Z', Item::Tool(1))));
     assert_eq!(s.len(), 10);
+    let s = shortcuts(1, &[Tool::About, Tool::Shutdown]);
+    assert!(s.contains(&('A', Item::Tool(0))));
+    assert!(s.contains(&('Z', Item::Tool(1))));
 }
