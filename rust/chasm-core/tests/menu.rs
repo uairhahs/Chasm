@@ -492,3 +492,47 @@ mod coalesce {
         assert_eq!(coalesce(&[r(0, 0, false)], true), [r(0, 0, false)]);
     }
 }
+
+/// laptop: the firmware's mouse driver handed over a click (down, up, no
+/// movement) in the menu's very first poll, and the countdown line stayed
+/// on screen although the countdown had stopped.
+mod startup_click {
+    use super::*;
+
+    #[test]
+    fn a_click_that_stops_the_countdown_redraws() {
+        let mut m = menu(3);
+        assert_eq!(m.handle(report(0, 0, true)), Outcome::Redraw);
+        assert_eq!(m.countdown(), None);
+    }
+
+    #[test]
+    fn pointer_input_while_the_menu_settles_is_ignored() {
+        let mut m = menu(3).settling(300);
+        assert_eq!(
+            m.poll(&[report(0, 0, true), report(0, 0, false)], 10),
+            Outcome::Wait
+        );
+        assert_eq!(m.countdown(), Some(3), "the countdown keeps running");
+        assert_eq!(run_for(&mut m, 2900), None);
+        assert_eq!(run_for(&mut m, 100), Some(Item::Entry(0)));
+    }
+
+    #[test]
+    fn pointer_input_after_settling_counts() {
+        let mut m = menu(3).settling(300);
+        for _ in 0..30 {
+            m.poll(&[], 10);
+        }
+        m.poll(&[report(5, 0, false)], 10);
+        assert_eq!(m.countdown(), None);
+    }
+
+    #[test]
+    fn keys_count_while_settling() {
+        let mut m = menu(3).settling(300);
+        m.poll(&[Event::Key(Key::Right)], 10);
+        assert_eq!(m.countdown(), None);
+        assert_eq!(m.selected(), Item::Entry(1));
+    }
+}

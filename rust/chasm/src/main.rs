@@ -41,6 +41,11 @@ use uefi::{CString16, cstr16, system};
 /// How often input is polled; also the countdown's tick.
 const POLL_MS: u32 = 10;
 const POLL: Duration = Duration::from_millis(POLL_MS as u64);
+/// Pointer input is ignored this long after the menu appears: the laptop's
+/// firmware mouse driver hands over a click from before the menu existed.
+const SETTLE_MS: u32 = 300;
+/// How long the screenshot notice stays up, in polls.
+const NOTICE_POLLS: u32 = 150;
 
 #[entry]
 fn main() -> Status {
@@ -96,7 +101,8 @@ fn run() -> Result<(), String> {
         Item::Entry(default),
         config.timeout.unwrap_or(0),
         screen,
-    );
+    )
+    .settling(SETTLE_MS);
     let (mut mice, mut touch) = open_pointers(&config, screen);
     println!(
         "chasm: menu ({} entries, {} tools, {} pointer devices, {} touch devices, screen {}x{})",
@@ -124,7 +130,7 @@ fn run() -> Result<(), String> {
     loop {
         if redraw && let Some(display) = display.as_mut() {
             let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
-            painter.paint(display, &menu, cursor, false, &look);
+            painter.paint(display, &menu, cursor, (false, keys.notice_shown), &look);
             redraw = false;
         }
         let mut events = Vec::new();
@@ -142,18 +148,12 @@ fn run() -> Result<(), String> {
                 {
                     return Ok(());
                 }
-                write_log(
-                    &mut fs,
-                    &dir,
-                    &diagnostics(display.as_ref(), &mice, &touch, &keys),
-                );
-                // Feedback that the choice registered, and what stays on
-                // screen for the loader instead of the menu.
-                if let Some(display) = display.as_mut() {
-                    painter.paint(display, &menu, None, true, &look);
-                }
+                let log = diagnostics(display.as_ref(), &mice, &touch, &keys);
+                write_log(&mut fs, &dir, &log);
+                painter.show_starting(display.as_mut(), &menu, &look);
                 let mut fade_out = || painter.fade_out(display.as_mut());
-                if let Err(e) = start(&mut fs, &config, &tools, item, &mut fade_out) {
+                let notes = &mut keys.notes;
+                if let Err(e) = start(&mut fs, &config, &tools, item, &mut fade_out, notes) {
                     println!("chasm: {e}");
                 }
                 redraw = true;
@@ -198,6 +198,11 @@ impl Mice {
         let devices = real_devices::<Pointer>()
             .into_iter()
             .filter_map(|h| boot::open_protocol_exclusive::<Pointer>(h).ok())
+            .map(|mut device| {
+                // Drop whatever the driver collected before the menu.
+                let _ = device.reset(false);
+                device
+            })
             .map(|device| Mouse {
                 device,
                 held: false,
@@ -291,6 +296,9 @@ fn diagnostics(
             .as_deref()
             .unwrap_or("countdown not stopped by input")
     );
+    for note in &keys.notes {
+        let _ = writeln!(out, "note: {note}");
+    }
     for outcome in &keys.screenshots {
         let _ = writeln!(out, "screenshot: {outcome}");
     }
@@ -329,6 +337,11 @@ struct KeyLog {
     polls: u64,
     /// When the countdown was stopped by input, and by what.
     stopped: Option<String>,
+    /// Polls left showing the screenshot notice, and whether it is shown.
+    notice_polls: u32,
+    notice_shown: bool,
+    /// Messages that would otherwise be console text over chasm's screen.
+    notes: Vec<String>,
 }
 
 impl KeyLog {
@@ -344,6 +357,14 @@ impl KeyLog {
                 "countdown stopped at poll {} by {events:?}",
                 self.polls
             ));
+        }
+        self.notice_polls = self.notice_polls.saturating_sub(1);
+        let shown = self.notice_polls > 0;
+        if shown != self.notice_shown {
+            self.notice_shown = shown;
+            if outcome == Outcome::Wait {
+                return Outcome::Redraw;
+            }
         }
         outcome
     }
@@ -370,12 +391,20 @@ struct Look<'a> {
 /// hover at 3200x2000 does not resend the whole screen.
 struct Painter {
     frame: Image,
-    /// Selection, countdown and start screen the frame shows.
-    drawn: Option<(Item, Option<u32>, bool)>,
+    /// Selection, countdown, start screen and notice the frame shows.
+    drawn: Option<(Item, Option<u32>, bool, bool)>,
     shown_pointer: Option<(i32, i32)>,
 }
 
 impl Painter {
+    /// The start screen: feedback that the choice registered, and what
+    /// stays up while the loader loads, instead of the menu.
+    fn show_starting(&mut self, display: Option<&mut screen::Screen>, menu: &Menu, look: &Look) {
+        if let Some(display) = display {
+            self.paint(display, menu, None, (true, false), look);
+        }
+    }
+
     /// Fade what is on screen to black, so a graphics hand-over shows black
     /// rather than chasm's last frame.
     fn fade_out(&mut self, display: Option<&mut screen::Screen>) {
@@ -399,7 +428,7 @@ impl Painter {
         display: &mut screen::Screen,
         menu: &Menu,
         pointer: Option<(i32, i32)>,
-        starting: bool,
+        (starting, notice): (bool, bool),
         look: &Look,
     ) {
         let Look {
@@ -408,17 +437,19 @@ impl Painter {
             assets,
             geometry,
         } = *look;
-        let scene = |(selected, countdown, starting): (Item, Option<u32>, bool)| Scene {
-            titles,
-            tool_titles,
-            icons: &assets.icons,
-            tool_icons: &assets.tool_icons,
-            selected,
-            countdown,
-            pointer: None,
-            starting,
-        };
-        let key = (menu.selected(), menu.countdown(), starting);
+        let scene =
+            |(selected, countdown, starting, notice): (Item, Option<u32>, bool, bool)| Scene {
+                titles,
+                tool_titles,
+                icons: &assets.icons,
+                tool_icons: &assets.tool_icons,
+                selected,
+                countdown,
+                pointer: None,
+                starting,
+                notice,
+            };
+        let key = (menu.selected(), menu.countdown(), starting, notice);
         let theme = &assets.theme;
         let mut areas = match self.drawn {
             None => vec![Rect {
@@ -633,7 +664,10 @@ fn read_keys(
             Some(display) => screenshot(fs, dir, display),
             None => "no graphics output".into(),
         };
-        println!("chasm: {outcome}");
+        // No console text: the laptop's firmware draws it over the menu.
+        if outcome.starts_with("saved") {
+            keys.notice_polls = NOTICE_POLLS;
+        }
         keys.screenshots.push(outcome);
     }
     events.push(Event::Key(key));
@@ -712,6 +746,7 @@ fn start(
     tools: &[(Tool, Option<String>)],
     item: Item,
     ready: &mut dyn FnMut(),
+    notes: &mut Vec<String>,
 ) -> Result<(), String> {
     let path = match item {
         Item::Entry(i) => {
@@ -729,12 +764,12 @@ fn start(
                             return boot::start_image(image)
                                 .map_err(|e| format!("start {loader}: {e}"));
                         }
-                        Err(e) => println!("chasm: {e}; trying chasm's own volume"),
+                        Err(e) => notes.push(format!("{e}; trying chasm's own volume")),
                     },
-                    None => println!(
-                        "chasm: no volume matches {:?}; using chasm's own",
+                    None => notes.push(format!(
+                        "no volume matches {:?}; using chasm's own",
                         entry.volume
-                    ),
+                    )),
                 }
             }
             loader

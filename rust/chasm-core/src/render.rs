@@ -345,6 +345,8 @@ pub struct Scene<'a> {
     /// The selected item was chosen and is starting: show only its icon
     /// and "Starting <title>", no other tiles, countdown or pointer.
     pub starting: bool,
+    /// A screenshot was just saved: show the camera icon in the corner.
+    pub notice: bool,
 }
 
 /// Paint the whole menu into `fb`.
@@ -436,8 +438,45 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
         let y = layout.text_y + line_height(font);
         draw_text(fb, font, &text, (centre, y), ink, clip);
     }
+    if scene.notice {
+        draw_camera(fb, notice_area(fb.width, layout), ink, clip);
+    }
     if let (Some(pointer), Some((x, y)), false) = (&theme.pointer, scene.pointer, scene.starting) {
         fb.draw_fit_in(pointer, x, y, (layout.pointer, layout.pointer), clip);
+    }
+}
+
+/// Where the screenshot notice goes on a screen `width` pixels wide: the
+/// top-right corner, at tool icon size, a third of that in from the edges.
+#[must_use]
+pub fn notice_area(width: u32, layout: &Layout) -> Rect {
+    let size = to_i32(layout.small_icon);
+    let margin = size / 3;
+    Rect {
+        x: to_i32(width) - margin - size,
+        y: margin,
+        w: size,
+        h: size,
+    }
+}
+
+/// A camera pictogram filling `area`, in `ink`: body, viewfinder bump and
+/// a lens hole showing what is behind.
+fn draw_camera(fb: &mut Image, area: Rect, ink: [u8; 3], clip: Rect) {
+    let s = area.w;
+    let inside = |x: i32, y: i32| {
+        let body = y >= s * 5 / 16 && y < s * 7 / 8;
+        let bump = (s * 5 / 16..s * 11 / 16).contains(&x) && (s * 3 / 16..s * 5 / 16).contains(&y);
+        let (lx, ly, r) = (x - s / 2, y - s * 19 / 32, s / 5);
+        let lens = lx * lx + ly * ly < r * r;
+        (body || bump) && !lens
+    };
+    for y in 0..area.h {
+        for x in 0..s {
+            if inside(x, y) {
+                fb.blend_in(area.x + x, area.y + y, [ink[0], ink[1], ink[2], 255], clip);
+            }
+        }
     }
 }
 
@@ -494,6 +533,9 @@ pub fn changed_areas(
             w: to_i32(width),
             h: line_height(font) + to_i32(font.height),
         });
+    }
+    if before.notice != after.notice {
+        areas.push(notice_area(width, layout));
     }
     if before.pointer != after.pointer {
         let size = to_i32(layout.pointer);

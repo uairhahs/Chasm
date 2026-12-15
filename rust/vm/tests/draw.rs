@@ -217,11 +217,28 @@ fn f10_saves_what_is_on_screen_as_a_bmp() {
     );
     let shot = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == BG);
     vm.key("f10");
+    // Saved: the camera notice shows in the top-right corner (lower left of
+    // its body, as the host test checks).
+    let size = (
+        i32::try_from(shot.width).unwrap(),
+        i32::try_from(shot.height).unwrap(),
+    );
+    let notice = chasm_core::render::notice_area(shot.width, &layout(size, 2, 0, None));
+    let body = (
+        u32::try_from(notice.x + 6).unwrap(),
+        u32::try_from(notice.y + notice.h * 3 / 4).unwrap(),
+    );
+    let with_notice = screen_until(&mut vm, &scratch, |s| {
+        s.pixel(body.0, body.1) == [255, 255, 255]
+    });
+    assert_eq!(
+        with_notice.pixel(body.0, body.1),
+        [255, 255, 255],
+        "camera notice"
+    );
     assert!(
-        vm.wait_for("chasm: saved screenshot_001.bmp", Duration::from_secs(20))
-            .is_some(),
-        "{}",
-        vm.serial()
+        !vm.serial().contains("saved screenshot"),
+        "no console text over the menu"
     );
     vm.key("ret");
     assert!(

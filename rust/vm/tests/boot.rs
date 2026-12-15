@@ -84,6 +84,8 @@ fn moving_the_mouse_stops_the_countdown() {
         "{}",
         vm.serial()
     );
+    // Pointer input in the menu's first 300 ms is ignored (settling).
+    std::thread::sleep(Duration::from_millis(500));
     vm.input(&[r#"{"type":"rel","data":{"axis":"x","value":40}}"#]);
     assert_eq!(
         vm.wait_for(STARTED, Duration::from_secs(6)),

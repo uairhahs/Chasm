@@ -141,6 +141,8 @@ fn tapping_an_entry_starts_it() {
     let dx = i64::try_from(want.0).unwrap() - i64::try_from(start.0).unwrap();
     let dy = i64::try_from(want.1).unwrap() - i64::try_from(start.1).unwrap();
     let [x, y] = rel(dx, dy);
+    // Pointer input in the menu's first 300 ms is ignored (settling).
+    std::thread::sleep(Duration::from_millis(500));
     vm.input(&[&x, &y]);
     std::thread::sleep(Duration::from_millis(200));
     vm.input(&[&btn(true)]);

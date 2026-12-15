@@ -107,6 +107,8 @@ pub struct Menu {
     cursor: (i32, i32),
     /// A pointer has moved or clicked at least once.
     pointer_used: bool,
+    /// Milliseconds left during which pointer input is ignored.
+    settle_ms: u32,
 }
 
 impl Menu {
@@ -127,7 +129,16 @@ impl Menu {
             screen,
             cursor: (screen.0 / 2, screen.1 / 2),
             pointer_used: false,
+            settle_ms: 0,
         }
+    }
+
+    /// Ignore pointer input for the first `ms`: firmware mouse drivers can
+    /// hand over a click from before the menu existed (the laptop's did).
+    #[must_use]
+    pub fn settling(mut self, ms: u32) -> Self {
+        self.settle_ms = ms;
+        self
     }
 
     /// The highlighted item.
@@ -168,7 +179,8 @@ impl Menu {
             return Outcome::Wait;
         }
         self.left_held = down;
-        self.remaining_ms = None;
+        // Stopping the countdown changes the screen: its line goes.
+        let stopped = self.remaining_ms.take().is_some();
         self.pointer_used = true;
         self.cursor = to;
         let under = self.item_at(to);
@@ -178,7 +190,7 @@ impl Menu {
         if let Some(item) = under {
             self.selected = item;
         }
-        if moved {
+        if moved || stopped {
             Outcome::Redraw
         } else {
             Outcome::Wait
@@ -249,25 +261,34 @@ impl Menu {
         outcome
     }
 
+    /// `ms` passed: run the countdown.
+    fn tick(&mut self, ms: u32) -> Outcome {
+        match self.remaining_ms {
+            Some(left) if left <= ms => {
+                self.remaining_ms = None;
+                Outcome::Start(self.selected)
+            }
+            Some(left) => {
+                let shown = self.countdown();
+                self.remaining_ms = Some(left - ms);
+                if self.countdown() == shown {
+                    Outcome::Wait
+                } else {
+                    Outcome::Redraw
+                }
+            }
+            None => Outcome::Wait,
+        }
+    }
+
     /// Handle one event.
     pub fn handle(&mut self, event: Event) -> Outcome {
         match event {
-            Event::Tick { ms } => match self.remaining_ms {
-                Some(left) if left <= ms => {
-                    self.remaining_ms = None;
-                    Outcome::Start(self.selected)
-                }
-                Some(left) => {
-                    let shown = self.countdown();
-                    self.remaining_ms = Some(left - ms);
-                    if self.countdown() == shown {
-                        Outcome::Wait
-                    } else {
-                        Outcome::Redraw
-                    }
-                }
-                None => Outcome::Wait,
-            },
+            Event::Pointer(_) | Event::Touch { .. } if self.settle_ms > 0 => Outcome::Wait,
+            Event::Tick { ms } => {
+                self.settle_ms = self.settle_ms.saturating_sub(ms);
+                self.tick(ms)
+            }
             Event::Key(key) => self.key(key),
             Event::Pointer(report) => {
                 let to = (

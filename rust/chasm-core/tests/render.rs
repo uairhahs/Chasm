@@ -24,6 +24,7 @@ fn scene() -> Scene<'static> {
         pointer: None,
         starting: false,
         tool_titles: &[],
+        notice: false,
     }
 }
 
@@ -373,6 +374,7 @@ mod repaint {
             pointer: None,
             starting: false,
             tool_titles: &["Reboot", "Shutdown"],
+            notice: false,
         }
     }
 
@@ -415,6 +417,18 @@ mod repaint {
             ..before
         };
         repaint(&rich_theme(), &before, &after);
+    }
+
+    #[test]
+    fn the_screenshot_notice_matches_a_full_redraw() {
+        let (i, t) = (icons(), tool_icons());
+        let before = scene(&i, &t);
+        let after = Scene {
+            notice: true,
+            ..before
+        };
+        repaint(&rich_theme(), &before, &after);
+        repaint(&rich_theme(), &after, &before);
     }
 
     #[test]
@@ -573,4 +587,61 @@ fn a_selected_tool_shows_its_title_on_the_text_line() {
     };
     let fb = draw(&t, &s, (1920, 1080));
     assert_eq!(fb.pixel(959, 708), [255, 255, 255, 255]);
+}
+
+/// After F10 saves a screenshot, a small camera icon shows in the top-right
+/// corner for a moment (chasm's own drawing, not firmware console text).
+mod screenshot_notice {
+    use super::*;
+    use chasm_core::render::{changed_areas, notice_area};
+
+    fn with_notice(notice: bool) -> Scene<'static> {
+        Scene { notice, ..scene() }
+    }
+
+    #[test]
+    fn the_notice_sits_in_the_top_right_corner_at_tool_icon_size() {
+        let l = layout((1920, 1080), 0, 0, None);
+        let area = notice_area(1920, &l);
+        // Tool icons are 48 px at 1920x1080; 16 px in from the corner.
+        assert_eq!(
+            (area.x, area.y, area.w, area.h),
+            (1920 - 16 - 48, 16, 48, 48)
+        );
+    }
+
+    #[test]
+    fn the_camera_is_drawn_only_while_the_notice_is_on() {
+        let l = layout((1920, 1080), 0, 0, None);
+        let a = notice_area(1920, &l);
+        let (x, y) = (u32::try_from(a.x).unwrap(), u32::try_from(a.y).unwrap());
+        let body = (x + 6, y + a.h.unsigned_abs() * 3 / 4); // lower left of the body
+        let lens = (x + a.w.unsigned_abs() / 2, y + a.h.unsigned_abs() * 9 / 16);
+        let on = draw(&theme(), &with_notice(true), (1920, 1080));
+        assert_eq!(
+            on.pixel(body.0, body.1)[..3],
+            [255, 255, 255][..],
+            "camera body"
+        );
+        assert_eq!(
+            on.pixel(lens.0, lens.1),
+            [21, 18, 23, 255],
+            "lens shows the background"
+        );
+        let off = draw(&theme(), &with_notice(false), (1920, 1080));
+        assert_eq!(off.pixel(body.0, body.1), [21, 18, 23, 255]);
+    }
+
+    #[test]
+    fn turning_the_notice_on_or_off_repaints_its_corner() {
+        let l = layout((1920, 1080), 0, 0, None);
+        let areas = changed_areas(
+            (1920, 1080),
+            &l,
+            &theme(),
+            &with_notice(false),
+            &with_notice(true),
+        );
+        assert_eq!(areas, [notice_area(1920, &l)]);
+    }
 }
