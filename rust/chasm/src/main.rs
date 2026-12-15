@@ -71,6 +71,12 @@ fn run() -> Result<(), String> {
     };
     let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
 
+    // The firmware's text console draws on the same screen; with its cursor
+    // on, it can leave a block over the menu (seen on the laptop). RefindPlus
+    // turns it off too (Main/screenmgt.c).
+    system::with_stdout(|out| {
+        let _ = out.enable_cursor(false);
+    });
     let mut display = screen::Screen::open(config.resolution);
     let size = display.as_ref().map_or((1024, 768), screen::Screen::size);
     let screen = (
