@@ -1,6 +1,8 @@
 # Chasm: hard fork plan
 
-Status: **agreed plan** (2026-12-15); decisions at the end. No step has been done yet.
+Status: **in progress** (2026-12-15). Steps 1-6 are done; 7 (downstream
+repositories) and 8 (identity: theme, logo, About screen) are next. The
+decisions are at the end.
 
 Chasm started as a small patch on RefindPlus (the menu countdown never
 fired while a pointer device sent idle reports) and grew into a test-first
@@ -89,10 +91,10 @@ workflows.
 Each step is one commit (or a short series) and leaves the tree building
 and tested.
 
-1. **Freeze the C fork.** Create branch `refindplus` at the last commit
+1. ✅ **Freeze the C fork.** Create branch `refindplus` at the last commit
    that builds the C Chasm, and tag it `c-chasm-final`. That branch keeps
    upstream's history and the `-chasmN` builds; it gets no new work.
-2. **Cut the tests loose from the C tree.**
+2. ✅ **Cut the tests loose from the C tree.**
    - `chasm-core/tests/tokens.rs` reads `Main/config.c` with
      `include_str!` to get RefindPlus's token list. Replace it with a
      fixture, `tests/fixtures/refindplus-tokens.txt`, extracted once from
@@ -104,19 +106,21 @@ and tested.
      fallback path with a Nix-fetched, hash-pinned RefindPlus release, passed
      in the same variable; without it the differential tests skip, as now.
      The C Chasm binary (`CHASM_C_EFI`) goes once the C build is frozen.
-3. **Move `rust/` to the top level** and delete the RefindPlus tree listed
+3. ✅ **Move `rust/` to the top level** and delete the RefindPlus tree listed
    above. Update `nix/package.nix` (`root = ../rust`), the flake, the VM
    harness's relative paths and the docs' links.
-4. **Rename the docs.** `CHASM.md` becomes `README.md` with the identity
+4. ✅ **Rename the docs.** `CHASM.md` becomes `README.md` with the identity
    text above (and without its claim that the UEFI binary has no `unsafe`:
    `main.rs` and `pci.rs` have three blocks, for load options and PCI I/O); `rust/PARITY.md` becomes `COMPATIBILITY.md` (next section);
    `CREDITS.txt` becomes `CREDITS.md`.
-5. **CI.** Remove upstream's workflows. Add one that runs `cargo fmt
+5. ✅ **CI.** Remove upstream's workflows. Add one that runs `cargo fmt
    --check`, `cargo clippy`, `cargo test` and the UEFI build, and
    `nix flake check` for the VM and NixOS tests.
-6. **Names in metadata.** Repository description and topics, flake
+6. ✅ **Names in metadata.** Repository description and topics, flake
    `description`, crate `description`s, Cargo `version` 0.2.0 for the first
    version after the fork (a git tag only; see Decisions 4). Drop the `upstream` remote.
+   Still to do when the fork is pushed: the GitHub repository description
+   and topics, and the `v0.2.0` tag.
 7. **Downstream repositories** (the author's own): move installs that sit
    in `EFI\refind\` to `EFI\chasm\` (copy `config.conf` and the theme,
    fix absolute `/EFI/refind/...` paths in it, repoint the firmware entry),
