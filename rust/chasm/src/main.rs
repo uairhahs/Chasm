@@ -662,28 +662,31 @@ fn set_boot_next(
             volumes::pick_volume(&boot.volume, &infos).map(|d| disks[d].handle)
         })
         .flatten();
-    let Some(volume) = named.or_else(firmware_boot::own_volume) else {
-        notes.push("BootNext not used: no volume; starting directly".into());
-        return false;
-    };
-    match firmware_boot::prepare(volume, &loader, &config.entries[i].title) {
-        Ok(firmware_boot::Prepared { line, created }) => {
-            notes.push(line);
-            if let Some((number, bytes)) = created {
-                write_file(
-                    fs,
-                    vars,
-                    firmware_boot::CREATED,
-                    &firmware_boot::encode_created(number, &bytes),
-                );
+    // As when starting directly: the named volume first, then chasm's own
+    // (RefindPlus falls back to its own volume when the named one lacks
+    // the loader).
+    let mut tried = Vec::new();
+    for volume in named.into_iter().chain(firmware_boot::own_volume()) {
+        match firmware_boot::prepare(volume, &loader, &config.entries[i].title) {
+            Ok(firmware_boot::Prepared { line, created }) => {
+                notes.extend(tried);
+                notes.push(line);
+                if let Some((number, bytes)) = created {
+                    write_file(
+                        fs,
+                        vars,
+                        firmware_boot::CREATED,
+                        &firmware_boot::encode_created(number, &bytes),
+                    );
+                }
+                return true;
             }
-            true
-        }
-        Err(e) => {
-            notes.push(format!("BootNext not used: {e}; starting directly"));
-            false
+            Err(e) => tried.push(format!("BootNext not used on one volume: {e}")),
         }
     }
+    notes.extend(tried);
+    notes.push("BootNext not used; starting directly".into());
+    false
 }
 
 /// Remove a `Boot####` entry the previous start created for `BootNext`.
