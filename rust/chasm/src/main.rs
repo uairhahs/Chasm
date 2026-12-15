@@ -126,6 +126,11 @@ fn run() -> Result<(), String> {
         }
         let mut events = Vec::new();
         if let Some(key) = read_key() {
+            if key == Key::Screenshot
+                && let Some(display) = display.as_mut()
+            {
+                screenshot(&mut fs, &dir, display);
+            }
             events.push(Event::Key(key));
         }
         mice.poll(&mut events);
@@ -272,6 +277,29 @@ fn diagnostics(display: Option<&screen::Screen>, mice: &Mice, touch: &Touch) -> 
     }
     let _ = writeln!(out, "touch devices: {}", touch.devices.len());
     out
+}
+
+/// Save what is on screen (read back from the firmware, so it shows
+/// anything else drawn there too) as the next free `screenshot_NNN.bmp`
+/// next to chasm.
+fn screenshot(fs: &mut FileSystem, dir: &str, display: &mut screen::Screen) {
+    let Some(image) = display.capture() else {
+        println!("chasm: cannot read the screen back");
+        return;
+    };
+    let Some(name) = chasm_core::screenshot::next_name(|n| exists(fs, &join(dir, n))) else {
+        return;
+    };
+    let saved = CString16::try_from(join(dir, &name).as_str())
+        .map_err(|_| String::from("bad path"))
+        .and_then(|path| {
+            fs.write(path.as_ref(), chasm_core::screenshot::encode_bmp(&image))
+                .map_err(|e| e.to_string())
+        });
+    match saved {
+        Ok(()) => println!("chasm: saved {name}"),
+        Err(e) => println!("chasm: cannot save {name}: {e}"),
+    }
 }
 
 fn write_log(fs: &mut FileSystem, dir: &str, text: &str) {
@@ -526,6 +554,7 @@ fn read_key() -> Option<Key> {
         UefiKey::Special(ScanCode::DOWN) => Key::Down,
         UefiKey::Special(ScanCode::HOME) => Key::Home,
         UefiKey::Special(ScanCode::END) => Key::End,
+        UefiKey::Special(ScanCode::FUNCTION_10) => Key::Screenshot,
         UefiKey::Printable(c) if c == '\r' || c == ' ' => Key::Enter,
         _ => Key::Other,
     })

@@ -62,6 +62,8 @@ pub enum Key {
     Home,
     End,
     Enter,
+    /// Take a screenshot (F10): stops the countdown, nothing else here.
+    Screenshot,
     /// Any other key: stops the countdown, nothing else.
     Other,
 }
@@ -218,7 +220,7 @@ impl Menu {
                     n => row(other, index.min(n - 1)),
                 }
             }
-            Key::Other => self.selected,
+            Key::Other | Key::Screenshot => self.selected,
         };
         Outcome::Redraw
     }

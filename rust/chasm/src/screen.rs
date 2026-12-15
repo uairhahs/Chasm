@@ -64,6 +64,25 @@ impl Screen {
         (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0))
     }
 
+    /// What is on screen now, read back from the firmware.
+    pub fn capture(&mut self) -> Option<Image> {
+        let (w, h) = self.gop.current_mode_info().resolution();
+        let mut buffer = alloc::vec![BltPixel::new(0, 0, 0); w * h];
+        self.gop
+            .blt(BltOp::VideoToBltBuffer {
+                buffer: &mut buffer,
+                src: (0, 0),
+                dest: BltRegion::Full,
+                dims: (w, h),
+            })
+            .ok()?;
+        let pixels = buffer
+            .iter()
+            .map(|p| [p.red, p.green, p.blue, 255])
+            .collect();
+        Image::from_rgba(u32::try_from(w).ok()?, u32::try_from(h).ok()?, pixels)
+    }
+
     /// Copy `image` to the display with its top-left corner at (`x`, `y`).
     pub fn show_at(&mut self, image: &Image, x: i32, y: i32) {
         let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {

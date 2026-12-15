@@ -192,3 +192,56 @@ fn a_failed_start_returns_to_the_whole_menu() {
     assert_eq!(shot.pixel(ax, ay), [200, 0, 0], "Alpha's icon is back");
     assert_eq!(shot.pixel(bx, by), [0, 200, 0], "Bravo's icon is back");
 }
+
+#[test]
+fn f10_saves_what_is_on_screen_as_a_bmp() {
+    let scratch = Scratch::new("draw-screenshot");
+    let config = CONFIG.replace("timeout 0", "timeout 30");
+    let payload = efi("chasm-payload");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", config)
+        .file("EFI/icons/red.png", png_solid(128, 128, RED))
+        .file("EFI/icons/green.png", png_solid(128, 128, GREEN))
+        .copy("EFI/payload/a.efi", &payload)
+        .copy("EFI/payload/b.efi", &payload);
+    let mut vm = Vm::boot(&scratch, &esp, Options::default());
+    assert!(
+        vm.wait_for("chasm: menu", Duration::from_secs(30))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+    let shot = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == BG);
+    vm.key("f10");
+    assert!(
+        vm.wait_for("chasm: saved screenshot_001.bmp", Duration::from_secs(20))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.key("ret");
+    assert!(
+        vm.wait_for("chasm-payload started", Duration::from_secs(20))
+            .is_some()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    let bmp = chasm_vm::read_from_image(
+        &scratch.path().join("esp.img"),
+        "EFI/BOOT/screenshot_001.bmp",
+    )
+    .expect("screenshot on the ESP");
+    let u32_at = |i: usize| u32::from_le_bytes(bmp[i..i + 4].try_into().unwrap());
+    let (w, h) = (u32_at(18), u32_at(22));
+    assert_eq!((w, h), (shot.width, shot.height));
+    // Bottom-up rows of BGR, each padded to 4 bytes.
+    let row = (w * 3).div_ceil(4) * 4;
+    let at = |x: u32, y: u32| {
+        let i = 54 + ((h - 1 - y) * row + x * 3) as usize;
+        [bmp[i + 2], bmp[i + 1], bmp[i]]
+    };
+    let ((ax, ay), (bx, by)) = icon_centres(&shot);
+    assert_eq!(at(2, 2), BG, "background");
+    assert_eq!(at(ax, ay), [200, 0, 0], "Alpha's icon");
+    assert_eq!(at(bx, by), shot.pixel(bx, by), "Bravo's tile as on screen");
+}

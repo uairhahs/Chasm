@@ -25,6 +25,17 @@ impl Image {
         }
     }
 
+    /// An image from row-by-row RGBA pixels; `None` unless there are
+    /// exactly `width` x `height` of them.
+    #[must_use]
+    pub fn from_rgba(width: u32, height: u32, pixels: Vec<[u8; 4]>) -> Option<Self> {
+        (pixels.len() == (width as usize) * (height as usize)).then_some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
     /// Decode a PNG of any colour type into RGBA; `None` if it is not a valid PNG.
     #[must_use]
     pub fn decode_png(bytes: &[u8]) -> Option<Self> {
