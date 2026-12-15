@@ -107,6 +107,7 @@ fn run() -> Result<(), String> {
         size.0,
         size.1
     );
+    let mut keys = KeyLog::default();
     let look = Look {
         titles: &titles,
         assets: &assets,
@@ -125,14 +126,7 @@ fn run() -> Result<(), String> {
             redraw = false;
         }
         let mut events = Vec::new();
-        if let Some(key) = read_key() {
-            if key == Key::Screenshot
-                && let Some(display) = display.as_mut()
-            {
-                screenshot(&mut fs, &dir, display);
-            }
-            events.push(Event::Key(key));
-        }
+        read_keys(&mut fs, &dir, display.as_mut(), &mut keys, &mut events);
         mice.poll(&mut events);
         touch.poll(&mut events);
         boot::stall(POLL);
@@ -146,13 +140,18 @@ fn run() -> Result<(), String> {
                 {
                     return Ok(());
                 }
-                write_log(&mut fs, &dir, &diagnostics(display.as_ref(), &mice, &touch));
+                write_log(
+                    &mut fs,
+                    &dir,
+                    &diagnostics(display.as_ref(), &mice, &touch, &keys),
+                );
                 // Feedback that the choice registered, and what stays on
                 // screen for the loader instead of the menu.
                 if let Some(display) = display.as_mut() {
                     painter.paint(display, &menu, None, true, &look);
                 }
-                if let Err(e) = start(&mut fs, &config, &tools, item) {
+                let mut fade_out = || painter.fade_out(display.as_mut());
+                if let Err(e) = start(&mut fs, &config, &tools, item, &mut fade_out) {
                     println!("chasm: {e}");
                 }
                 redraw = true;
@@ -248,7 +247,12 @@ impl Mice {
 
 /// What real hardware did this run, written to `chasm.log` next to
 /// chasm before an entry starts (the firmware gives no other way to see it).
-fn diagnostics(display: Option<&screen::Screen>, mice: &Mice, touch: &Touch) -> String {
+fn diagnostics(
+    display: Option<&screen::Screen>,
+    mice: &Mice,
+    touch: &Touch,
+    keys: &KeyLog,
+) -> String {
     use core::fmt::Write;
     let mut out = String::new();
     let _ = writeln!(out, "chasm {}", env!("CARGO_PKG_VERSION"));
@@ -276,19 +280,23 @@ fn diagnostics(display: Option<&screen::Screen>, mice: &Mice, touch: &Touch) -> 
         );
     }
     let _ = writeln!(out, "touch devices: {}", touch.devices.len());
+    let codes: Vec<String> = keys.special.iter().map(|c| format!("{c:#06x}")).collect();
+    let _ = writeln!(out, "special keys (F10 is 0x0014): {}", codes.join(" "));
+    for outcome in &keys.screenshots {
+        let _ = writeln!(out, "screenshot: {outcome}");
+    }
     out
 }
 
 /// Save what is on screen (read back from the firmware, so it shows
 /// anything else drawn there too) as the next free `screenshot_NNN.bmp`
 /// next to chasm.
-fn screenshot(fs: &mut FileSystem, dir: &str, display: &mut screen::Screen) {
+fn screenshot(fs: &mut FileSystem, dir: &str, display: &mut screen::Screen) -> String {
     let Some(image) = display.capture() else {
-        println!("chasm: cannot read the screen back");
-        return;
+        return "cannot read the screen back".into();
     };
     let Some(name) = chasm_core::screenshot::next_name(|n| exists(fs, &join(dir, n))) else {
-        return;
+        return "no free screenshot name".into();
     };
     let saved = CString16::try_from(join(dir, &name).as_str())
         .map_err(|_| String::from("bad path"))
@@ -297,9 +305,18 @@ fn screenshot(fs: &mut FileSystem, dir: &str, display: &mut screen::Screen) {
                 .map_err(|e| e.to_string())
         });
     match saved {
-        Ok(()) => println!("chasm: saved {name}"),
-        Err(e) => println!("chasm: cannot save {name}: {e}"),
+        Ok(()) => format!("saved {name}"),
+        Err(e) => format!("cannot save {name}: {e}"),
     }
+}
+
+/// Keys seen this run, for `chasm.log`.
+#[derive(Default)]
+struct KeyLog {
+    /// Scan codes of special keys, in order.
+    special: Vec<u16>,
+    /// What each screenshot attempt did.
+    screenshots: Vec<String>,
 }
 
 fn write_log(fs: &mut FileSystem, dir: &str, text: &str) {
@@ -328,6 +345,24 @@ struct Painter {
 }
 
 impl Painter {
+    /// Fade what is on screen to black, so a graphics hand-over shows black
+    /// rather than chasm's last frame.
+    fn fade_out(&mut self, display: Option<&mut screen::Screen>) {
+        const STEPS: u32 = 6;
+        let Some(display) = display else {
+            return;
+        };
+        let base = self.frame.clone();
+        for step in (0..STEPS).rev() {
+            let mut frame = base.clone();
+            frame.fade(step * 256 / STEPS);
+            display.show_at(&frame, 0, 0);
+        }
+        self.frame.fade(0);
+        self.drawn = None;
+        self.shown_pointer = None;
+    }
+
     fn paint(
         &mut self,
         display: &mut screen::Screen,
@@ -545,9 +580,41 @@ fn read_text(fs: &mut FileSystem, path: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn read_key() -> Option<Key> {
+/// Read a key into `events`, noting special keys and taking a screenshot
+/// on F10.
+fn read_keys(
+    fs: &mut FileSystem,
+    dir: &str,
+    display: Option<&mut screen::Screen>,
+    keys: &mut KeyLog,
+    events: &mut Vec<Event>,
+) {
+    let Some((key, scan)) = read_key() else {
+        return;
+    };
+    if let Some(code) = scan {
+        keys.special.push(code);
+    }
+    if key == Key::Screenshot {
+        let outcome = match display {
+            Some(display) => screenshot(fs, dir, display),
+            None => "no graphics output".into(),
+        };
+        println!("chasm: {outcome}");
+        keys.screenshots.push(outcome);
+    }
+    events.push(Event::Key(key));
+}
+
+/// The next key, with its firmware scan code when it is a special key
+/// (logged: laptop function keys often arrive as something else).
+fn read_key() -> Option<(Key, Option<u16>)> {
     let key = system::with_stdin(uefi::proto::console::text::Input::read_key).ok()??;
-    Some(match key {
+    let scan = match key {
+        UefiKey::Special(code) => Some(code.0),
+        UefiKey::Printable(_) => None,
+    };
+    let key = match key {
         UefiKey::Special(ScanCode::LEFT) => Key::Left,
         UefiKey::Special(ScanCode::RIGHT) => Key::Right,
         UefiKey::Special(ScanCode::UP) => Key::Up,
@@ -557,7 +624,8 @@ fn read_key() -> Option<Key> {
         UefiKey::Special(ScanCode::FUNCTION_10) => Key::Screenshot,
         UefiKey::Printable(c) if c == '\r' || c == ' ' => Key::Enter,
         _ => Key::Other,
-    })
+    };
+    Some((key, scan))
 }
 
 /// Load and start every `.efi` driver in `dir` (RefindPlus's `drivers_x64`).
@@ -603,11 +671,14 @@ fn load(fs: &mut FileSystem, file: &str) -> Result<uefi::Handle, String> {
 }
 
 /// Load and start a menu item. Returns if the started image exits.
+/// Start `item`. `ready` runs once the loader is loaded, just before it is
+/// started (chasm fades the screen out there).
 fn start(
     fs: &mut FileSystem,
     config: &Config,
     tools: &[(Tool, Option<String>)],
     item: Item,
+    ready: &mut dyn FnMut(),
 ) -> Result<(), String> {
     let path = match item {
         Item::Entry(i) => {
@@ -621,6 +692,7 @@ fn start(
                 match volumes::pick_volume(&entry.volume, &infos) {
                     Some(d) => match load_from(disks[d].handle, loader) {
                         Ok(image) => {
+                            ready();
                             return boot::start_image(image)
                                 .map_err(|e| format!("start {loader}: {e}"));
                         }
@@ -660,6 +732,7 @@ fn start(
         }
     };
     let image = load(fs, path)?;
+    ready();
     boot::start_image(image).map_err(|e| format!("start {path}: {e}"))
 }
 

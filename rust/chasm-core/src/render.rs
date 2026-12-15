@@ -25,6 +25,16 @@ impl Image {
         }
     }
 
+    /// Scale every colour by `level`/256 (0 is black, 256 unchanged).
+    pub fn fade(&mut self, level: u32) {
+        let level = level.min(256);
+        for p in &mut self.pixels {
+            for c in &mut p[..3] {
+                *c = u8::try_from(u32::from(*c) * level / 256).unwrap_or(u8::MAX);
+            }
+        }
+    }
+
     /// An image from row-by-row RGBA pixels; `None` unless there are
     /// exactly `width` x `height` of them.
     #[must_use]

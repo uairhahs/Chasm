@@ -538,3 +538,18 @@ fn decodes_palette_transparency() {
         "translucent palette entry"
     );
 }
+
+mod fade {
+    use super::*;
+
+    #[test]
+    fn a_fade_scales_every_colour_towards_black() {
+        let mut image = Image::solid(2, 1, [200, 100, 50, 255]);
+        image.set_pixel(1, 0, [255, 255, 255, 255]);
+        image.fade(128); // 128/256 of the colour left
+        assert_eq!(image.pixel(0, 0), [100, 50, 25, 255]);
+        assert_eq!(image.pixel(1, 0), [127, 127, 127, 255]);
+        image.fade(0);
+        assert_eq!(image.pixel(1, 0), [0, 0, 0, 255], "fully faded is black");
+    }
+}

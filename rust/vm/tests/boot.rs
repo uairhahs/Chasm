@@ -191,4 +191,5 @@ fn starting_an_entry_leaves_a_log_of_what_the_hardware_did() {
     assert!(log.contains("graphics outputs"), "{log}");
     assert!(log.contains("blits") && log.contains("failed 0"), "{log}");
     assert!(log.contains("mouse 0:") && log.contains("polls"), "{log}");
+    assert!(log.contains("special keys"), "{log}");
 }

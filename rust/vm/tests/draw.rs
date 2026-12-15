@@ -152,7 +152,9 @@ fn icon_centres(shot: &Screen) -> ((u32, u32), (u32, u32)) {
 }
 
 #[test]
-fn the_chosen_entry_start_screen_stays_up_while_its_loader_runs() {
+fn the_screen_is_black_when_the_chosen_loader_runs() {
+    // chasm shows the start screen while the loader loads, then fades to
+    // black before starting it, so a graphics hand-over shows black.
     let scratch = Scratch::new("draw-starting");
     let config = start_config("/EFI/payload/missing.efi", "/EFI/payload/slow.efi", "Bravo");
     let mut vm = Vm::boot(&scratch, &start_esp(&config), Options::default());
@@ -164,13 +166,14 @@ fn the_chosen_entry_start_screen_stays_up_while_its_loader_runs() {
     );
     let shot = vm.screenshot(&scratch).expect("screenshot");
     let ((ax, ay), (bx, by)) = icon_centres(&shot);
-    assert_eq!(shot.pixel(ax, ay), BG, "Alpha's icon is gone");
-    assert_eq!(shot.pixel(bx, by), BG, "Bravo's icon has left its tile");
-    assert_eq!(
-        shot.pixel(shot.width / 2, by),
-        [0, 200, 0],
-        "Bravo's icon is centred"
-    );
+    for (x, y, what) in [
+        (2, 2, "corner"),
+        (ax, ay, "Alpha's tile"),
+        (bx, by, "Bravo's tile"),
+        (shot.width / 2, by, "centre"),
+    ] {
+        assert_eq!(shot.pixel(x, y), [0, 0, 0], "{what}");
+    }
 }
 
 #[test]
