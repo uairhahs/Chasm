@@ -1,5 +1,6 @@
 //! Test payload for chasm's VM tests: prints the path it was loaded from on
-//! the console (which OVMF mirrors to the serial port) and powers off.
+//! the console (which OVMF mirrors to the serial port) and powers off;
+//! one whose path contains "slow" waits 10 s first.
 #![no_std]
 #![no_main]
 
@@ -16,6 +17,10 @@ fn main() -> Status {
         .ok()
         .and_then(|image| image.file_path().map(alloc::string::ToString::to_string));
     println!("chasm-payload started: {}", path.as_deref().unwrap_or("?"));
+    // A "slow" loader keeps the screen as chasm left it, for screenshots.
+    if path.as_deref().is_some_and(|p| p.contains("slow")) {
+        boot::stall(core::time::Duration::from_secs(10));
+    }
     runtime::reset(ResetType::SHUTDOWN, Status::SUCCESS, None);
     Status::SUCCESS
 }

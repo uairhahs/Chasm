@@ -121,3 +121,69 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
     let pointer = layout(size, 1, 0, None).pointer;
     assert_eq!(magenta(&shot), (pointer * pointer) as usize);
 }
+
+/// Two entries with icons; `bravo_loader` is Bravo's loader, chosen by a
+/// 1 s countdown.
+fn start_config(alpha_loader: &str, bravo_loader: &str, default: &str) -> String {
+    format!(
+        "timeout 1\nscreen_rgb 21 18 23\ndefault_selection {default}\n\
+         menuentry Alpha {{\n    icon /EFI/icons/red.png\n    loader {alpha_loader}\n}}\n\
+         menuentry Bravo {{\n    icon /EFI/icons/green.png\n    loader {bravo_loader}\n}}\n"
+    )
+}
+
+fn start_esp(config: &str) -> Esp {
+    let payload = efi("chasm-payload");
+    Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", config)
+        .file("EFI/icons/red.png", png_solid(128, 128, RED))
+        .file("EFI/icons/green.png", png_solid(128, 128, GREEN))
+        .copy("EFI/payload/slow.efi", &payload)
+}
+
+fn icon_centres(shot: &Screen) -> ((u32, u32), (u32, u32)) {
+    let size = (
+        i32::try_from(shot.width).unwrap(),
+        i32::try_from(shot.height).unwrap(),
+    );
+    let l = layout(size, 2, 0, None);
+    (centre(l.entries[0]), centre(l.entries[1]))
+}
+
+#[test]
+fn the_chosen_entry_start_screen_stays_up_while_its_loader_runs() {
+    let scratch = Scratch::new("draw-starting");
+    let config = start_config("/EFI/payload/missing.efi", "/EFI/payload/slow.efi", "Bravo");
+    let mut vm = Vm::boot(&scratch, &start_esp(&config), Options::default());
+    assert!(
+        vm.wait_for("chasm-payload started", Duration::from_secs(30))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+    let shot = vm.screenshot(&scratch).expect("screenshot");
+    let ((ax, ay), (bx, by)) = icon_centres(&shot);
+    assert_eq!(shot.pixel(ax, ay), BG, "Alpha's icon is gone");
+    assert_eq!(shot.pixel(bx, by), [0, 200, 0], "Bravo's icon stays");
+}
+
+#[test]
+fn a_failed_start_returns_to_the_whole_menu() {
+    let scratch = Scratch::new("draw-start-failed");
+    let config = start_config("/EFI/payload/missing.efi", "/EFI/payload/slow.efi", "Alpha");
+    let mut vm = Vm::boot(&scratch, &start_esp(&config), Options::default());
+    assert!(
+        vm.wait_for("missing.efi", Duration::from_secs(30))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+    let shot = screen_until(&mut vm, &scratch, |s| {
+        let ((ax, ay), (bx, by)) = icon_centres(s);
+        s.pixel(ax, ay) == [200, 0, 0] && s.pixel(bx, by) == [0, 200, 0]
+    });
+    let ((ax, ay), (bx, by)) = icon_centres(&shot);
+    assert_eq!(shot.pixel(ax, ay), [200, 0, 0], "Alpha's icon is back");
+    assert_eq!(shot.pixel(bx, by), [0, 200, 0], "Bravo's icon is back");
+}

@@ -107,6 +107,11 @@ fn run() -> Result<(), String> {
         size.0,
         size.1
     );
+    let look = Look {
+        titles: &titles,
+        assets: &assets,
+        geometry: &geometry,
+    };
     let mut redraw = true;
     let mut painter = Painter {
         frame: Image::solid(size.0, size.1, [0, 0, 0, 255]),
@@ -116,7 +121,7 @@ fn run() -> Result<(), String> {
     loop {
         if redraw && let Some(display) = display.as_mut() {
             let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
-            painter.paint(display, &menu, cursor, &titles, &assets, &geometry);
+            painter.paint(display, &menu, cursor, false, &look);
             redraw = false;
         }
         let mut events = Vec::new();
@@ -135,6 +140,11 @@ fn run() -> Result<(), String> {
                     && tools[t].0 == Tool::Exit
                 {
                     return Ok(());
+                }
+                // Feedback that the choice registered, and what stays on
+                // screen for the loader instead of the menu.
+                if let Some(display) = display.as_mut() {
+                    painter.paint(display, &menu, None, true, &look);
                 }
                 if let Err(e) = start(&mut fs, &config, &tools, item) {
                     println!("chasm: {e}");
@@ -189,14 +199,22 @@ impl Mice {
     }
 }
 
+/// What the menu shows, fixed for the whole run.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    titles: &'a [&'a str],
+    assets: &'a theme::Assets,
+    geometry: &'a Layout,
+}
+
 /// Draws the menu. The frame is kept without the pointer; a change repaints
 /// only the areas that differ (tiles, text lines, pointer squares) and shows
 /// each with the pointer composited in, so the pointer never flickers and a
 /// hover at 3200x2000 does not resend the whole screen.
 struct Painter {
     frame: Image,
-    /// Selection and countdown the frame shows.
-    drawn: Option<(Item, Option<u32>)>,
+    /// Selection, countdown and start screen the frame shows.
+    drawn: Option<(Item, Option<u32>, bool)>,
     shown_pointer: Option<(i32, i32)>,
 }
 
@@ -206,19 +224,24 @@ impl Painter {
         display: &mut screen::Screen,
         menu: &Menu,
         pointer: Option<(i32, i32)>,
-        titles: &[&str],
-        assets: &theme::Assets,
-        geometry: &Layout,
+        starting: bool,
+        look: &Look,
     ) {
-        let scene = |(selected, countdown): (Item, Option<u32>)| Scene {
+        let Look {
+            titles,
+            assets,
+            geometry,
+        } = *look;
+        let scene = |(selected, countdown, starting): (Item, Option<u32>, bool)| Scene {
             titles,
             icons: &assets.icons,
             tool_icons: &assets.tool_icons,
             selected,
             countdown,
             pointer: None,
+            starting,
         };
-        let key = (menu.selected(), menu.countdown());
+        let key = (menu.selected(), menu.countdown(), starting);
         let theme = &assets.theme;
         let mut areas = match self.drawn {
             None => vec![Rect {
@@ -228,7 +251,7 @@ impl Painter {
                 h: i32::try_from(self.frame.height()).unwrap_or(0),
             }],
             Some(old) if old != key => render::changed_areas(
-                self.frame.width(),
+                (self.frame.width(), self.frame.height()),
                 geometry,
                 theme,
                 &scene(old),

@@ -22,6 +22,7 @@ fn scene() -> Scene<'static> {
         selected: Item::Entry(0),
         countdown: None,
         pointer: None,
+        starting: false,
     }
 }
 
@@ -353,7 +354,7 @@ mod repaint {
     /// Repaint `before` into `after` area by area; returns the areas.
     fn repaint(theme: &Theme, before: &Scene, after: &Scene) -> Vec<Rect> {
         let mut fb = full(theme, before);
-        let areas = changed_areas(SIZE.0, &geometry(), theme, before, after);
+        let areas = changed_areas(SIZE, &geometry(), theme, before, after);
         for &area in &areas {
             render_area(&mut fb, &geometry(), theme, after, area);
         }
@@ -369,6 +370,7 @@ mod repaint {
             selected: Item::Entry(0),
             countdown: Some(3),
             pointer: None,
+            starting: false,
         }
     }
 
@@ -417,10 +419,7 @@ mod repaint {
     fn nothing_changed_repaints_nothing() {
         let (i, t) = (icons(), tool_icons());
         let s = scene(&i, &t);
-        assert_eq!(
-            changed_areas(SIZE.0, &geometry(), &rich_theme(), &s, &s),
-            []
-        );
+        assert_eq!(changed_areas(SIZE, &geometry(), &rich_theme(), &s, &s), []);
     }
 
     #[test]
@@ -451,5 +450,74 @@ mod repaint {
         assert_same(&shown, &with_pointer.region(100, 100, 50, 40).unwrap());
         let (_, _, plain) = compose(&frame, area, None).unwrap();
         assert_same(&plain, &frame.region(100, 100, 50, 40).unwrap());
+    }
+}
+
+/// Seam: the start screen, shown the moment an item is chosen and left on
+/// screen for the loader (so a graphics hand-over never re-shows the menu).
+mod starting {
+    use super::*;
+    use chasm_core::render::changed_areas;
+
+    fn starting_scene(icons: &[Option<Image>]) -> Scene<'_> {
+        Scene {
+            titles: &["Z", "A"],
+            selected: Item::Entry(1),
+            countdown: Some(3),
+            starting: true,
+            ..two_entries(icons)
+        }
+    }
+
+    #[test]
+    fn shows_only_the_chosen_icon_in_its_tile_and_starting_its_title() {
+        let t = Theme {
+            font: Some(tiny_font()),
+            ..theme()
+        };
+        let icons = [
+            Some(Image::solid(128, 128, GREEN)),
+            Some(Image::solid(128, 128, GREEN)),
+        ];
+        let fb = draw(&t, &starting_scene(&icons), (1920, 1080));
+        assert_eq!(
+            fb.pixel(880, 540),
+            [21, 18, 23, 255],
+            "other entry's icon is gone"
+        );
+        assert_eq!(
+            fb.pixel(1030, 540),
+            GREEN,
+            "chosen entry's icon stays in its tile"
+        );
+        // "Starting A": 10 cells of 2 px from 960 - 10 = 950; 'A' is cell 9 at 968.
+        assert_eq!(
+            fb.pixel(968, 628),
+            [255, 255, 255, 255],
+            "the 'A' of the title"
+        );
+        // No countdown line below it ("Automatic..." would ink x 933, y 633).
+        assert_eq!(fb.pixel(933, 633), [21, 18, 23, 255], "no countdown");
+    }
+
+    #[test]
+    fn switching_to_it_repaints_the_whole_screen() {
+        let icons = [None, None];
+        let after = starting_scene(&icons);
+        let before = Scene {
+            starting: false,
+            ..after
+        };
+        let l = layout((1920, 1080), 2, 0, None);
+        let full = chasm_core::menu::Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        assert_eq!(
+            changed_areas((1920, 1080), &l, &theme(), &before, &after),
+            [full]
+        );
     }
 }

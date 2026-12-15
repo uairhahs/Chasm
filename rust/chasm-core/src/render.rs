@@ -319,6 +319,9 @@ pub struct Scene<'a> {
     pub countdown: Option<u32>,
     /// Cursor position, when the mouse is in use.
     pub pointer: Option<(i32, i32)>,
+    /// The selected item was chosen and is starting: show only its icon
+    /// and "Starting <title>", no other tiles, countdown or pointer.
+    pub starting: bool,
 }
 
 /// Paint the whole menu into `fb`.
@@ -363,14 +366,14 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
     ];
     for (tiles, icons, size, selection, entries) in rows {
         for (i, tile) in tiles.iter().enumerate() {
-            if tile.intersect(clip).is_none() {
-                continue;
-            }
             let item = if entries {
                 Item::Entry(i)
             } else {
                 Item::Tool(i)
             };
+            if tile.intersect(clip).is_none() || (scene.starting && item != scene.selected) {
+                continue;
+            }
             if item == scene.selected
                 && let Some(sel) = selection
             {
@@ -386,14 +389,19 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
     let centre = to_i32(fb.width) / 2;
     let ink = ink_for(theme.screen_rgb);
     if let (Some(font), Some(title)) = (&theme.font, title(scene)) {
-        draw_text(fb, font, title, (centre, layout.text_y), ink, clip);
+        if scene.starting {
+            let text = alloc::format!("Starting {title}");
+            draw_text(fb, font, &text, (centre, layout.text_y), ink, clip);
+        } else {
+            draw_text(fb, font, title, (centre, layout.text_y), ink, clip);
+        }
     }
-    if let (Some(font), Some(secs)) = (&theme.font, scene.countdown) {
+    if let (Some(font), Some(secs), false) = (&theme.font, scene.countdown, scene.starting) {
         let text = alloc::format!("Automatic Boot in {secs} Seconds");
         let y = layout.text_y + line_height(font);
         draw_text(fb, font, &text, (centre, y), ink, clip);
     }
-    if let (Some(pointer), Some((x, y))) = (&theme.pointer, scene.pointer) {
+    if let (Some(pointer), Some((x, y)), false) = (&theme.pointer, scene.pointer, scene.starting) {
         fb.draw_fit_in(pointer, x, y, (layout.pointer, layout.pointer), clip);
     }
 }
@@ -411,18 +419,27 @@ fn line_height(font: &Image) -> i32 {
     to_i32(font.height) + 4
 }
 
-/// The areas that differ between `before` and `after` on a screen `width`
-/// pixels wide: the tiles whose selection changed, the text lines if the
-/// title or countdown changed, and the pointer squares if it moved.
+/// The areas that differ between `before` and `after` on a screen of
+/// `(width, height)`: the tiles whose selection changed, the text lines if
+/// the title or countdown changed, and the pointer squares if it moved; the
+/// whole screen when switching to or from the start screen.
 /// Repainting them with [`render_area`] equals a full redraw of `after`.
 #[must_use]
 pub fn changed_areas(
-    width: u32,
+    (width, height): (u32, u32),
     layout: &Layout,
     theme: &Theme,
     before: &Scene,
     after: &Scene,
 ) -> Vec<Rect> {
+    if before.starting != after.starting {
+        return alloc::vec![Rect {
+            x: 0,
+            y: 0,
+            w: to_i32(width),
+            h: to_i32(height),
+        }];
+    }
     let tile = |item: Item| match item {
         Item::Entry(i) => layout.entries.get(i).copied(),
         Item::Tool(i) => layout.tools.get(i).copied(),
