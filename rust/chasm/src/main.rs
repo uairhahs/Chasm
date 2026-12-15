@@ -65,9 +65,9 @@ fn run() -> Result<(), String> {
     let dir = own_dir().ok_or("cannot find chasm's own directory")?;
     let image_fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?;
     let mut fs = FileSystem::new(image_fs);
+    keep_previous_log(&mut fs, &dir);
     let config = load_config(&mut fs, &dir)?;
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
-    connect_all();
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
     let tools = find_tools(&mut fs, &config.showtools);
     let vars = join(&dir, "vars");
@@ -368,6 +368,18 @@ impl KeyLog {
             }
         }
         outcome
+    }
+}
+
+/// Copy the last start's `chasm.log` to `chasm.previous.log`, so a start
+/// whose log is overwritten by the next one (Windows, then back to Linux
+/// through chasm) can still be read.
+fn keep_previous_log(fs: &mut FileSystem, dir: &str) {
+    let Some(last) = read_bytes(fs, &join(dir, "chasm.log")) else {
+        return;
+    };
+    if let Ok(path) = CString16::try_from(join(dir, "chasm.previous.log").as_str()) {
+        let _ = fs.write(path.as_ref(), &last);
     }
 }
 
@@ -825,7 +837,13 @@ fn connect_all() {
     }
 }
 
+/// Start every driver in `dir`, then connect drivers to controllers.
 fn load_drivers(fs: &mut FileSystem, dir: &str) {
+    start_drivers(fs, dir);
+    connect_all();
+}
+
+fn start_drivers(fs: &mut FileSystem, dir: &str) {
     let Ok(path) = CString16::try_from(dir) else {
         return;
     };

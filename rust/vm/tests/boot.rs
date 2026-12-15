@@ -246,3 +246,30 @@ fn the_log_lists_config_settings_that_had_no_effect() {
         assert!(log.lines().any(|l| l == line), "{line}\n{log}");
     }
 }
+
+#[test]
+fn the_previous_starts_log_is_kept() {
+    let scratch = Scratch::new("diag-previous");
+    let first = format!("frobnicate\n{TWO_ENTRIES}");
+    let mut vm = Vm::boot(&scratch, &esp(&first), Options::default());
+    assert!(
+        vm.wait_for(STARTED, Duration::from_secs(60)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    let mut vm = Vm::reboot(&scratch, Options::default());
+    assert!(
+        vm.wait_for(STARTED, Duration::from_secs(60)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    let read = |name: &str| {
+        read_from_image(&scratch.path().join("esp.img"), &format!("EFI/BOOT/{name}"))
+            .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned())
+    };
+    let previous = read("chasm.previous.log");
+    assert!(previous.contains("note: config: frobnicate"), "{previous}");
+    assert!(read("chasm.log").contains("chasm 0.1.0"));
+}
