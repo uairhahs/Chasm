@@ -74,11 +74,14 @@ pub fn load(
         .entries
         .iter()
         .map(|e| {
-            fit(
-                e.icon.as_deref().and_then(&mut png),
-                layout.big_icon,
-                layout.big_icon,
-            )
+            let image = match e.icon.as_deref() {
+                Some(path) => png(path),
+                None => e
+                    .icon_names
+                    .iter()
+                    .find_map(|name| icon_path(name).as_deref().and_then(&mut png)),
+            };
+            fit(image, layout.big_icon, layout.big_icon)
         })
         .collect();
     let tool_icons = tools

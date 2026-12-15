@@ -1,0 +1,72 @@
+//! Seam: VM end-to-end, loaders found by scanning disks (`scanfor`).
+
+use std::time::Duration;
+
+use chasm_vm::{Esp, Options, Scratch, Vm, efi};
+
+const GUID: &str = "5B0C1E2A-3D4F-4A6B-8C7D-9E0F1A2B3C4D";
+
+/// A data disk with `EFI/ubuntu/grubx64.efi` (the test payload), and an ESP
+/// with Chasm and `config`.
+fn boot(name: &str, config: &str) -> (Scratch, Vm) {
+    let scratch = Scratch::new(name);
+    Esp::new()
+        .copy("EFI/ubuntu/grubx64.efi", &efi("chasm-payload"))
+        .data_disk(&scratch, GUID, "Basic data partition", "LINUXDATA");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", config.to_owned());
+    let vm = Vm::boot(&scratch, &esp, Options::default());
+    (scratch, vm)
+}
+
+fn menu(vm: &Vm) -> String {
+    vm.wait_for("chasm: menu", Duration::from_secs(30))
+        .unwrap_or_else(|| panic!("no menu: {}", vm.serial()))
+}
+
+#[test]
+fn a_loader_on_another_disk_is_found_and_boots() {
+    let (_s, vm) = boot("scan-found", "timeout 1\n");
+    assert!(menu(&vm).contains("(1 entries"), "{}", vm.serial());
+    let started = vm.wait_for("chasm-payload started:", Duration::from_secs(30));
+    assert!(
+        started.is_some_and(|l| l.contains(r"\EFI\ubuntu\grubx64.efi")),
+        "{}",
+        vm.serial()
+    );
+}
+
+#[test]
+fn scanfor_manual_shows_only_the_stanzas() {
+    let config = "timeout 1\nscanfor manual\nmenuentry Shell {\n    loader /EFI/none.efi\n}\n";
+    let (_s, vm) = boot("scan-manual", config);
+    assert!(menu(&vm).contains("(1 entries"), "{}", vm.serial());
+}
+
+#[test]
+fn scanfor_order_puts_manual_entries_first_when_asked() {
+    let config =
+        "timeout 1\nscanfor manual,internal\nmenuentry First {\n    loader /EFI/none.efi\n}\n";
+    let (_s, vm) = boot("scan-order", config);
+    assert!(menu(&vm).contains("(2 entries"), "{}", vm.serial());
+    // The manual entry is the default (first) and has no loader file, so
+    // nothing starts; the scanned one is second.
+    let log = vm.wait_for("chasm-payload started:", Duration::from_secs(5));
+    assert!(log.is_none(), "{}", vm.serial());
+}
+
+#[test]
+fn dont_scan_volumes_skips_a_volume_by_label() {
+    let (_s, vm) = boot(
+        "scan-dont-volume",
+        "timeout 1\ndont_scan_volumes LINUXDATA\n",
+    );
+    assert!(menu(&vm).contains("(0 entries"), "{}", vm.serial());
+}
+
+#[test]
+fn dont_scan_dirs_skips_a_directory() {
+    let (_s, vm) = boot("scan-dont-dir", "timeout 1\ndont_scan_dirs EFI/ubuntu\n");
+    assert!(menu(&vm).contains("(0 entries"), "{}", vm.serial());
+}

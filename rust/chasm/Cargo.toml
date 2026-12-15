@@ -11,4 +11,5 @@ workspace = true
 
 [dependencies]
 uefi = { version = "0.42.0", features = ["alloc", "global_allocator", "panic_handler", "logger"] }
+uefi-raw = "0.18.0"
 chasm-core = { path = "../chasm-core" }

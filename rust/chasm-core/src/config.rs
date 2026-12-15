@@ -62,7 +62,40 @@ pub struct Config {
     sync_trust_read: bool,
     /// `sync_trust none` was read: later `sync_trust` lines are ignored.
     sync_trust_none: bool,
+    /// `scanfor`: where entries come from, in menu order.
+    pub scanfor: Vec<ScanFor>,
+    /// `dont_scan_volumes`: volumes (label, partition name or GUID) not scanned.
+    pub dont_scan_volumes: Vec<String>,
+    /// `dont_scan_dirs`: `dir` or `volume:dir`.
+    pub dont_scan_dirs: Vec<String>,
+    /// `dont_scan_files`: `name`, `dir\name` or `volume:dir\name`.
+    pub dont_scan_files: Vec<String>,
+    /// `also_scan_dirs`: more directories to look in for loaders.
+    pub also_scan_dirs: Vec<String>,
+    /// `linux_prefixes`: kernel file name prefixes.
+    pub linux_prefixes: Vec<String>,
 }
+
+/// One `scanfor` source. RefindPlus reads each word's first letter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanFor {
+    /// `manual`: the `menuentry` stanzas.
+    Manual,
+    /// `internal`: loaders on internal disks.
+    Internal,
+    /// `external`: loaders on USB, `FireWire` and Fibre Channel disks.
+    External,
+    /// `optical`: loaders on CDs and DVDs.
+    Optical,
+}
+
+/// RefindPlus's default `scanfor` (`"ieom"`, Main/main.c).
+pub const DEFAULT_SCANFOR: [ScanFor; 4] = [
+    ScanFor::Internal,
+    ScanFor::External,
+    ScanFor::Optical,
+    ScanFor::Manual,
+];
 
 /// `sync_trust`: which kinds of loader chasm starts by setting `BootNext`
 /// and resetting, so the firmware starts them itself (RefindPlus's names).
@@ -175,13 +208,11 @@ impl Ignored {
             // Legacy BIOS (CSM)
             | "uefi_deep_legacy_scan" | "disable_legacy_sync" => Self::NoEffect,
             // Main file
-            "use_graphics_for" | "scanfor" | "log_level" | "also_scan_dirs"
-            | "also_scan_tool_dirs" | "dont_scan_volumes" | "dont_scan_files"
-            | "dont_scan_dirs" | "dont_scan_tools" | "dont_scan_firmware" | "scan_driver_dirs"
-            | "don't_scan_volumes" | "don't_scan_files" | "don't_scan_dirs"
+            "use_graphics_for" | "log_level"
+            | "also_scan_tool_dirs" | "dont_scan_tools" | "dont_scan_firmware" | "scan_driver_dirs"
             | "don't_scan_tools" | "don't_scan_firmware"
             | "small_icon_size" | "big_icon_size" | "screensaver" | "textonly" | "textmode"
-            | "scan_all_linux_kernels" | "fold_linux_kernels" | "linux_prefixes"
+            | "scan_all_linux_kernels" | "fold_linux_kernels"
             | "transient_boot" | "ignore_previous_boot" | "hidden_icons_ignore"
             | "ignore_hidden_icons" | "hidden_icons_external" | "external_hidden_icons"
             | "hidden_icons_prefer" | "prefer_hidden_icons" | "renderer_text"
@@ -342,6 +373,9 @@ pub struct MenuEntry {
     pub graphics: Option<bool>,
     /// `submenuentry` blocks, in file order.
     pub submenus: Vec<SubEntry>,
+    /// Theme icon names to try, best first, when `icon` is unset (scanned
+    /// loaders; e.g. `os_win11`).
+    pub icon_names: Vec<String>,
 }
 
 /// One `submenuentry "Title" { ... }` inside a `menuentry`. Unset fields
@@ -422,6 +456,8 @@ fn command_line(options: Option<&str>, add: &[String], initrd: Option<&str>) -> 
 pub fn parse(text: &str, include: IncludeLoader) -> Config {
     let mut config = Config {
         sync_trust: SyncTrust::chasm_default(),
+        scanfor: DEFAULT_SCANFOR.to_vec(),
+        dont_scan_volumes: alloc::vec!["LRS_ESP".into()],
         ..Config::default()
     };
     read(&mut config, text, Some(include));
@@ -514,6 +550,14 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
                     }
                 }
             }
+            "scanfor" => read_scanfor(config, &tokens[1..]),
+            "dont_scan_volumes" | "don't_scan_volumes" => {
+                config.dont_scan_volumes = list(&tokens[1..]);
+            }
+            "dont_scan_dirs" | "don't_scan_dirs" => strings(&tokens, &mut config.dont_scan_dirs),
+            "dont_scan_files" | "don't_scan_files" => strings(&tokens, &mut config.dont_scan_files),
+            "also_scan_dirs" => strings(&tokens, &mut config.also_scan_dirs),
+            "linux_prefixes" => strings(&tokens, &mut config.linux_prefixes),
             // RefindPlus ignores these when malformed.
             "screen_rgb" | "include" => {}
             "menuentry" => {
@@ -522,6 +566,37 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
                 }
             }
             other => note(&mut config.ignored, other),
+        }
+    }
+}
+
+/// `scanfor`: the first letter of each word, in order (RefindPlus).
+fn read_scanfor(config: &mut Config, words: &[String]) {
+    config.scanfor.clear();
+    for word in list(words) {
+        let letter = word.chars().next().map(|c| c.to_ascii_lowercase());
+        let kind = match letter {
+            Some('m') => ScanFor::Manual,
+            Some('i') => ScanFor::Internal,
+            Some('e') => ScanFor::External,
+            Some('o') => ScanFor::Optical,
+            _ => {
+                // h, b, c are legacy BIOS; n (netboot) and f (firmware)
+                // are not supported yet.
+                let why = if matches!(letter, Some('h' | 'b' | 'c')) {
+                    Ignored::NoEffect
+                } else {
+                    Ignored::NotYet
+                };
+                let token = format!("scanfor {}", word.to_ascii_lowercase());
+                if !config.ignored.iter().any(|(t, _)| *t == token) {
+                    config.ignored.push((token, why));
+                }
+                continue;
+            }
+        };
+        if !config.scanfor.contains(&kind) {
+            config.scanfor.push(kind);
         }
     }
 }
@@ -537,6 +612,21 @@ fn boolean(tokens: &[String]) -> bool {
 
 fn number(value: Option<&str>) -> Option<u32> {
     value.and_then(|v| v.parse().ok())
+}
+
+/// RefindPlus `HandleStrings`: a list of paths that replaces `target`, or
+/// adds to it when the first item is `+`. Slashes become backslashes.
+fn strings(tokens: &[String], target: &mut Vec<String>) {
+    let add = tokens.len() > 2 && tokens[1] == "+";
+    if !add {
+        target.clear();
+    }
+    let from = if add { 2 } else { 1 };
+    target.extend(
+        list(&tokens[from..])
+            .into_iter()
+            .map(|p| p.replace('/', "\\")),
+    );
 }
 
 /// A comma-separated list, whether quoted (one token) or not (one token per item).

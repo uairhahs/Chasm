@@ -1,0 +1,249 @@
+//! Seam: scanning a volume for boot loaders. Files in (an in-memory tree),
+//! menu entries out. Behaviour follows RefindPlus `Main/scan.c`
+//! (`ScanEfiFiles`, `ScanLoaderDir`, `ShouldScan`, `AddLoaderEntry`) for
+//! `.efi` loaders; Linux kernels without `.efi` come in a later slice.
+
+use std::collections::BTreeMap;
+
+use chasm_core::scan::{FileEntry, Files, Found, Place, Rules, menu_title, scan};
+
+/// An x64 PE image header: "MZ", `e_lfanew` at 0x3c pointing at "PE\0\0",
+/// then the machine type 0x8664.
+fn pe(extra: u8) -> Vec<u8> {
+    let mut b = vec![0u8; 256];
+    b[0] = b'M';
+    b[1] = b'Z';
+    b[0x3c] = 0x80;
+    b[0x80..0x84].copy_from_slice(b"PE\0\0");
+    b[0x84] = 0x64;
+    b[0x85] = 0x86;
+    b[255] = extra;
+    b
+}
+
+#[derive(Default)]
+struct Tree {
+    /// Path ("EFI\\BOOT\\bootx64.efi") -> (contents, modified).
+    files: BTreeMap<String, (Vec<u8>, u64)>,
+}
+
+impl Tree {
+    fn add(mut self, path: &str, contents: Vec<u8>, modified: u64) -> Self {
+        self.files.insert(path.to_owned(), (contents, modified));
+        self
+    }
+    fn efi(self, path: &str) -> Self {
+        self.add(path, pe(0), 0)
+    }
+}
+
+impl Files for Tree {
+    fn list(&mut self, dir: &str) -> Vec<FileEntry> {
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}\\")
+        };
+        let mut seen: Vec<FileEntry> = Vec::new();
+        for (path, (contents, modified)) in &self.files {
+            let Some(rest) = path
+                .to_ascii_lowercase()
+                .strip_prefix(&prefix.to_ascii_lowercase())
+                .map(|_| &path[prefix.len()..])
+            else {
+                continue;
+            };
+            let (name, dir) = match rest.split_once('\\') {
+                Some((d, _)) => (d, true),
+                None => (rest, false),
+            };
+            if !seen.iter().any(|e| e.name == name) {
+                seen.push(FileEntry {
+                    name: name.to_owned(),
+                    dir,
+                    size: contents.len() as u64,
+                    modified: *modified,
+                });
+            }
+        }
+        seen
+    }
+
+    fn read(&mut self, path: &str) -> Option<Vec<u8>> {
+        self.files
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(path))
+            .map(|(_, (c, _))| c.clone())
+    }
+}
+
+fn here<'a>() -> Place<'a> {
+    Place {
+        names: &["ESP"],
+        self_dir: None,
+    }
+}
+
+fn loaders(found: &[Found]) -> Vec<&str> {
+    found.iter().map(|f| f.loader.as_str()).collect()
+}
+
+#[test]
+fn windows_comes_first_and_is_titled_as_windows() {
+    let mut t = Tree::default()
+        .efi("EFI\\ubuntu\\grubx64.efi")
+        .efi("EFI\\Microsoft\\Boot\\bootmgfw.efi");
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(found[0].loader, "\\EFI\\Microsoft\\Boot\\bootmgfw.efi");
+    assert_eq!(found[0].title, "Instance: Windows (UEFI)");
+    assert_eq!(found[0].ostype, Some('W'));
+}
+
+#[test]
+fn each_efi_directory_is_scanned_for_loaders() {
+    let mut t = Tree::default()
+        .efi("EFI\\ubuntu\\grubx64.efi")
+        .efi("EFI\\systemd\\systemd-bootx64.efi");
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(
+        loaders(&found),
+        [
+            "\\EFI\\systemd\\systemd-bootx64.efi",
+            "\\EFI\\ubuntu\\grubx64.efi"
+        ]
+    );
+    assert_eq!(found[1].title, "Instance: Linux via Grub - Ubuntu");
+}
+
+#[test]
+fn shim_mok_tools_memtest_and_other_architectures_are_skipped() {
+    let mut t = Tree::default()
+        .efi("EFI\\fedora\\shimx64.efi")
+        .efi("EFI\\fedora\\mmx64.efi")
+        .efi("EFI\\fedora\\fbx64.efi")
+        .efi("EFI\\fedora\\grubia32.efi")
+        .efi("EFI\\fedora\\grubx64.efi")
+        .efi("EFI\\tools\\shellx64.efi")
+        .efi("EFI\\memtest86\\memtest86.efi")
+        .efi("EFI\\fedora\\gdisk_x64.efi");
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(loaders(&found), ["\\EFI\\fedora\\grubx64.efi"]);
+}
+
+#[test]
+fn files_that_are_not_x64_programs_are_skipped() {
+    let mut t = Tree::default()
+        .add("EFI\\junk\\notes.efi", b"hello".to_vec(), 0)
+        .efi("EFI\\real\\loader.efi");
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(loaders(&found), ["\\EFI\\real\\loader.efi"]);
+}
+
+#[test]
+fn newer_loaders_in_a_directory_come_first() {
+    let mut t =
+        Tree::default()
+            .add("EFI\\arch\\old.efi", pe(1), 10)
+            .add("EFI\\arch\\new.efi", pe(2), 20);
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(
+        loaders(&found),
+        ["\\EFI\\arch\\new.efi", "\\EFI\\arch\\old.efi"]
+    );
+}
+
+#[test]
+fn ukis_in_efi_linux_are_linux_entries() {
+    let mut t = Tree::default().efi("EFI\\Linux\\cachyos-linux.efi");
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(loaders(&found), ["\\EFI\\Linux\\cachyos-linux.efi"]);
+    assert_eq!(found[0].title, "Instance: Linux via UKI - CachyOS");
+    assert_eq!(found[0].ostype, Some('L'));
+    assert_eq!(found[0].icons[0], "os_cachyos");
+}
+
+#[test]
+fn a_signed_counterpart_replaces_the_unsigned_file() {
+    let mut t = Tree::default()
+        .efi("EFI\\Linux\\arch.efi")
+        .efi("EFI\\Linux\\arch.efi.signed");
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(loaders(&found), ["\\EFI\\Linux\\arch.efi.signed"]);
+}
+
+#[test]
+fn the_fallback_loader_shows_only_when_nothing_else_was_found() {
+    let mut alone = Tree::default().efi("EFI\\BOOT\\bootx64.efi");
+    let found = scan(&mut alone, &Rules::default(), &here());
+    assert_eq!(loaders(&found), ["\\EFI\\BOOT\\bootx64.efi"]);
+    assert_eq!(found[0].title, "UEFI Fallback File");
+
+    let mut with_other = Tree::default()
+        .efi("EFI\\BOOT\\bootx64.efi")
+        .efi("EFI\\ubuntu\\grubx64.efi");
+    let found = scan(&mut with_other, &Rules::default(), &here());
+    assert_eq!(loaders(&found), ["\\EFI\\ubuntu\\grubx64.efi"]);
+}
+
+#[test]
+fn chasms_own_directory_is_not_scanned() {
+    let mut t = Tree::default()
+        .efi("EFI\\refind\\chasm_x64.efi")
+        .efi("EFI\\refind\\refindplus_x64.efi")
+        .efi("EFI\\ubuntu\\grubx64.efi");
+    let place = Place {
+        names: &["ESP"],
+        self_dir: Some("EFI\\refind"),
+    };
+    let found = scan(&mut t, &Rules::default(), &place);
+    assert_eq!(loaders(&found), ["\\EFI\\ubuntu\\grubx64.efi"]);
+}
+
+#[test]
+fn dont_scan_dirs_and_files_are_honoured() {
+    let mut t = Tree::default()
+        .efi("EFI\\ubuntu\\grubx64.efi")
+        .efi("EFI\\arch\\grubx64.efi")
+        .efi("EFI\\gentoo\\loader.efi");
+    let rules = Rules {
+        dont_scan_dirs: vec!["EFI\\ubuntu".into()],
+        dont_scan_files: vec!["EFI\\arch\\grubx64.efi".into()],
+        ..Rules::default()
+    };
+    let found = scan(&mut t, &rules, &here());
+    assert_eq!(loaders(&found), ["\\EFI\\gentoo\\loader.efi"]);
+}
+
+#[test]
+fn a_volume_prefix_limits_a_dont_scan_entry_to_that_volume() {
+    let rules = Rules {
+        dont_scan_dirs: vec!["OTHER:EFI\\ubuntu".into()],
+        ..Rules::default()
+    };
+    let mut t = Tree::default().efi("EFI\\ubuntu\\grubx64.efi");
+    assert_eq!(
+        scan(&mut t, &rules, &here()).len(),
+        1,
+        "on ESP it still scans"
+    );
+}
+
+#[test]
+fn titles_name_the_volume_as_refindplus_does() {
+    assert_eq!(
+        menu_title("Instance: Windows (UEFI)", "ESP", true),
+        "Load Instance: Windows (UEFI) from ESP"
+    );
+    assert_eq!(
+        menu_title("Instance: Linux via UKI - Arch", "ESP", true),
+        "Load Instance: Linux via UKI - Arch on ESP"
+    );
+    assert_eq!(
+        menu_title("UEFI Fallback File", "EFI System Partition", true),
+        "Load UEFI Fallback File from EFI System Partition"
+    );
+    assert_eq!(
+        menu_title("Instance: Windows (UEFI)", "Windows", false),
+        "Load Instance: Windows (UEFI) from Volume:- Windows"
+    );
+}

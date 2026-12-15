@@ -72,7 +72,11 @@ fn timeout_minus_one_with_backspace_held_shows_the_menu_without_a_countdown() {
     // this holds Backspace, which RefindPlus treats the same.
     let scratch = Scratch::new("direct-back");
     let mut vm = Vm::boot(&scratch, &esp(&config("timeout -1")), Options::default());
-    assert!(hold(&mut vm, "backspace", MENU).is_some(), "{}", vm.serial());
+    assert!(
+        hold(&mut vm, "backspace", MENU).is_some(),
+        "{}",
+        vm.serial()
+    );
     assert_eq!(
         vm.wait_for(STARTED, Duration::from_secs(4)),
         None,

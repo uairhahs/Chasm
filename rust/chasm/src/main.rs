@@ -7,6 +7,8 @@ extern crate alloc;
 
 mod disks;
 mod firmware_boot;
+mod pci;
+mod scanning;
 mod screen;
 mod theme;
 
@@ -66,14 +68,17 @@ fn run() -> Result<(), String> {
     let image_fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?;
     let mut fs = FileSystem::new(image_fs);
     keep_previous_log(&mut fs, &dir);
-    let config = load_config(&mut fs, &dir)?;
+    let mut config = load_config(&mut fs, &dir)?;
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
+    let mut scan_notes = Vec::new();
+    config.entries = scanning::entries(&mut fs, &config, &dir, &mut scan_notes);
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
     let tools = find_tools(&mut fs, &config.showtools);
     let vars = join(&dir, "vars");
     let previous = previous_entry(&mut fs, &config, &vars);
     let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
     let mut startup_notes = startup_notes(&mut fs, &config, &vars);
+    startup_notes.append(&mut scan_notes);
 
     if config.direct_boot {
         let direct = Direct {

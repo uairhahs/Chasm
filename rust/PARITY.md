@@ -56,22 +56,45 @@ The same three stages the author used for an earlier Rust port:
 
 ### Scanning (`scanfor`)
 
-- [ ] `manual`, `internal`, `external`, `optical`, `netboot`, `firmware` in the
-      configured order (default on PCs `internal,external,optical,manual`);
-      RefindPlus reads only each word's first letter
-- [ ] Loader search: `\EFI\*\*.efi`, `\EFI\BOOT\bootx64.efi`, volume root,
-      Windows and fallback loader in their fixed places
-- [ ] `also_scan_dirs`, `dont_scan_dirs`, `dont_scan_files`,
-      `dont_scan_volumes`, `enable_esp_filter`, `follow_symlinks`,
-      `scan_delay`, `scan_driver_dirs`
+- [x] `manual`, `internal`, `external`, `optical` in the configured order
+      (default `internal,external,optical,manual`), by each word's first
+      letter; `hdbios`, `biosexternal`, `cd` have no effect on a PC
+- [ ] `netboot`, `firmware` sources (reported as not supported yet)
+- [x] Disk kinds as RefindPlus `ScanVolume`: external for USB, 1394, USB
+      class and Fibre Channel nodes; optical for a CD-ROM node.
+      **Difference:** 2048-byte blocks are not counted as optical (reading
+      the block size would need a `BlockIO` open that can detach drivers)
+- [x] Disks are connected before scanning, but only mass-storage and USB
+      controllers. **Difference:** RefindPlus connects every controller;
+      on the laptop that restarted the display and wiped the screen
+- [x] Loader search as `ScanEfiFiles`: Windows (`bkpbootmgfw.efi` and
+      `bootmgfw.efi`), volume root, `\EFI\Linux` UKIs (`.efi.signed` wins),
+      each `\EFI\<dir>` but `tools` and `Linux`, then `\EFI\BOOT\bootx64.efi`
+      only when nothing else was found or duplicates it; newest first in a
+      directory; x64 PE images only; Chasm's own directory, memtest, shim,
+      MOK, tool and other-architecture files skipped
+- [x] Titles as `AddLoaderEntry` and `SetVol*` ("Load Instance: Windows
+      (UEFI) from ...", "Instance: Linux via UKI - CachyOS", distribution
+      guessed from the path)
+- [x] A scanned Windows loader starts through `BootNext` like a stanza
+- [x] `also_scan_dirs` (with RefindPlus's quirk: only while nothing was
+      found on the volume; defaults `boot`, `@/boot`), `dont_scan_dirs`,
+      `dont_scan_files` (`+` adds to the list), `dont_scan_volumes`
+      (default `LRS_ESP`), `volume:` prefixes
+- [ ] `enable_esp_filter`, `follow_symlinks`, `scan_delay`,
+      `scan_driver_dirs`, Ventoy handling
+- [ ] Scanned entries' volume when it has no GUID, label or partition
+      name (skipped and logged for now)
 - [ ] Linux kernels: `linux_prefixes`, `scan_all_linux_kernels`,
       `extra_kernel_version_strings`, version sorting, initrd matching,
       `refind_linux.conf` options and submenus, `fold_linux_kernels`
 - [ ] `support_gzipped_loaders`
 - [ ] Firmware `Boot####` entries; `dont_scan_firmware`
 - [ ] `windows_recovery_files`
-- [ ] Icons for scanned entries: loader-named icon, directory icon,
-      `.VolumeIcon` (`hidden_icons_*`), OS guess from name, volume badges
+- [x] Icons for scanned entries from the OS guess (`os_<distro>`,
+      `os_linux`, `os_win11`/`os_win8`/`os_win`, `os_grub`, ...)
+- [ ] Loader-named icon, directory icon, `.VolumeIcon`
+      (`hidden_icons_*`), volume badges
 - [ ] Rescan on Esc
 - [ ] Btrfs snapshots as submenu items, `max_snapshots`
 

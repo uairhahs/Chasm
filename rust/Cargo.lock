@@ -20,6 +20,7 @@ version = "0.1.0"
 dependencies = [
  "chasm-core",
  "uefi",
+ "uefi-raw",
 ]
 
 [[package]]

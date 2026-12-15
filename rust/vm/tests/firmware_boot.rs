@@ -12,7 +12,7 @@ const LOADER: &str = r"\EFI\Microsoft\Boot\bootmgfw.efi";
 
 fn config(extra: &str) -> String {
     format!(
-        "timeout 1\n{extra}menuentry \"Windows 11\" {{\n    volume {GUID}\n    loader /EFI/Microsoft/Boot/bootmgfw.efi\n}}\n"
+        "timeout 1\nscanfor manual\n{extra}menuentry \"Windows 11\" {{\n    volume {GUID}\n    loader /EFI/Microsoft/Boot/bootmgfw.efi\n}}\n"
     )
 }
 
@@ -292,5 +292,26 @@ fn windows_on_chasms_own_gpt_esp_is_started_by_the_firmware() {
             .iter()
             .any(|l| l.contains("BdsDxe") && l.contains("Windows 11")),
         "{serial}"
+    );
+}
+
+#[test]
+fn a_scanned_windows_loader_is_started_by_the_firmware_too() {
+    let scratch = Scratch::new("bootnext-scanned");
+    Esp::new()
+        .copy("EFI/Microsoft/Boot/bootmgfw.efi", &efi("chasm-payload"))
+        .data_disk(&scratch, GUID, "Basic data partition", "WINDATA");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", "timeout 1\n");
+    let mut vm = Vm::boot(&scratch, &esp, resets());
+    let line = vm.wait_for(STARTED, Duration::from_secs(60));
+    vm.wait_exit(Duration::from_secs(10));
+    let serial = vm.serial();
+    assert!(line.is_some_and(|l| l.contains(LOADER)), "{serial}");
+    let log = log(&scratch);
+    assert!(
+        log.lines().any(|l| l.starts_with("note: BootNext Boot")),
+        "{log}"
     );
 }
