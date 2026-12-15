@@ -76,6 +76,30 @@ pub fn usb_pointer_drivers() -> PathBuf {
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
 }
 
+/// Stock RefindPlus, the release Chasm forked from (`vm/refindplus.nix`,
+/// fetched and pinned with Nix), for the differential tests.
+///
+/// # Panics
+/// If `nix-build` is missing or fails.
+#[must_use]
+pub fn refindplus() -> PathBuf {
+    static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let out = Command::new("nix-build")
+            .arg(workspace().join("vm/refindplus.nix"))
+            .args(["-I", "nixpkgs=flake:nixpkgs", "--no-out-link"])
+            .output()
+            .expect("nix-build (stock RefindPlus is fetched with Nix)");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        PathBuf::from(String::from_utf8(out.stdout).unwrap().trim()).join("refindplus_x64.efi")
+    })
+    .clone()
+}
+
 /// Firmware from the QEMU package: OVMF code (plain or Secure Boot) and a vars template.
 fn firmware(file: &str) -> PathBuf {
     let qemu = which("qemu-system-x86_64");

@@ -1,28 +1,23 @@
-//! Seam: config parsing, every RefindPlus token. The token lists come from
-//! RefindPlus's own parser (`Main/config.c`), so they can't drift from it:
-//! `ReadConfig` for the main file, `InitializeStanza`, `AddSubmenu`,
-//! `GetStanzaVolume` and `GetIsDisabled` for `menuentry` bodies.
+//! Seam: config parsing, every RefindPlus token. The token lists are
+//! RefindPlus's own parser's (`Main/config.c`: `ReadConfig` for the main
+//! file; `InitializeStanza`, `AddSubmenu`, `GetStanzaVolume` and
+//! `GetIsDisabled` for `menuentry` bodies), extracted from v0.14.2.AF into
+//! `fixtures/refindplus-tokens.txt` by `fixtures/refindplus-tokens.sh`.
 
 use chasm_core::config::{self, Config, Ignored};
 
-const C_PARSER: &str = include_str!("../../../Main/config.c");
+const REFINDPLUS_TOKENS: &str = include_str!("fixtures/refindplus-tokens.txt");
 
-/// Tokens compared with `MyStriCmp (TokenList[0], L"...")` between the
-/// lines that open and close the C function `name`.
-fn c_tokens(start: &str, end: &str) -> Vec<&'static str> {
-    let from = C_PARSER.find(start).expect(start);
-    let to = from + C_PARSER[from..].find(end).expect(end);
-    let mut tokens = Vec::new();
-    for part in C_PARSER[from..to]
-        .split("MyStriCmp (TokenList[0], L\"")
+/// The tokens listed under `[section]` in the fixture.
+fn refindplus_tokens(section: &str) -> Vec<&'static str> {
+    let header = format!("[{section}]");
+    REFINDPLUS_TOKENS
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip_while(|l| *l != header)
         .skip(1)
-    {
-        let token = &part[..part.find('"').unwrap()];
-        if !tokens.contains(&token) {
-            tokens.push(token);
-        }
-    }
-    tokens
+        .take_while(|l| !l.starts_with('['))
+        .collect()
 }
 
 fn parse(text: &str) -> Config {
@@ -39,15 +34,15 @@ fn unknown(config: &Config) -> Vec<&str> {
 }
 
 #[test]
-fn the_c_parser_lists_are_found() {
-    let top = c_tokens("VOID ReadConfig (", "} // VOID ReadConfig()");
+fn the_refindplus_token_lists_are_found() {
+    let top = refindplus_tokens("main");
     assert!(top.len() > 100, "{top:?}");
     assert!(top.contains(&"timeout") && top.contains(&"menuentry"));
 }
 
 #[test]
 fn every_refindplus_token_in_the_main_file_is_recognised() {
-    for token in c_tokens("VOID ReadConfig (", "} // VOID ReadConfig()") {
+    for token in refindplus_tokens("main") {
         let config = parse(&format!("{token} 1\n"));
         assert!(unknown(&config).is_empty(), "{token}: {:?}", config.ignored);
     }
@@ -55,22 +50,7 @@ fn every_refindplus_token_in_the_main_file_is_recognised() {
 
 #[test]
 fn every_refindplus_token_in_a_stanza_is_recognised() {
-    let mut tokens = c_tokens(
-        "LOADER_ENTRY * InitializeStanza (",
-        "} // static LOADER_ENTRY",
-    );
-    tokens.extend(c_tokens(
-        "BOOLEAN AddSubmenu (",
-        "} // static BOOLEAN AddSubmenu()",
-    ));
-    tokens.extend(c_tokens(
-        "BOOLEAN GetIsDisabled (",
-        "REFIT_VOLUME * GetStanzaVolume (",
-    ));
-    tokens.extend(c_tokens(
-        "REFIT_VOLUME * GetStanzaVolume (",
-        "BOOLEAN AddSubmenu (",
-    ));
+    let tokens = refindplus_tokens("stanza");
     assert!(tokens.contains(&"loader") && tokens.contains(&"add_options"));
     // `}` closes the stanza; it is structure, not a setting.
     for token in tokens.into_iter().filter(|t| *t != "}") {
