@@ -1,4 +1,30 @@
-# Chasm
+<!-- markdownlint-disable-file MD033 MD041 -->
+<!-- Centred images and shields need inline HTML; the banner is the heading. -->
+
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Chasm: a fast, memory-safe boot manager for UEFI PCs" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/uairhahs/chasm/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/uairhahs/chasm/ci.yml?branch=chasm&amp;label=CI&amp;style=flat-square"></a>
+  <a href="https://github.com/uairhahs/chasm/tags"><img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-A88BFA?style=flat-square"></a>
+  <a href="https://www.rust-lang.org"><img alt="Rust 2024 edition" src="https://img.shields.io/badge/rust-2024%20edition-2A2433?style=flat-square&amp;logo=rust&amp;logoColor=white"></a>
+  <a href="#what-it-does"><img alt="x86_64 UEFI and BIOS" src="https://img.shields.io/badge/x86__64-UEFI%20%7C%20BIOS-7C5CF0?style=flat-square"></a>
+  <a href="COMPATIBILITY.md"><img alt="Reads rEFInd and RefindPlus configs" src="https://img.shields.io/badge/reads-rEFInd%20%7C%20RefindPlus%20configs-2A2433?style=flat-square"></a>
+  <a href="#nixos"><img alt="NixOS module" src="https://img.shields.io/badge/NixOS-module-5277C3?style=flat-square&amp;logo=nixos&amp;logoColor=white"></a>
+  <a href="LICENSE.txt"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-8F86A0?style=flat-square"></a>
+  <a href="https://github.com/uairhahs/chasm/commits/chasm"><img alt="Last commit" src="https://img.shields.io/github/last-commit/uairhahs/chasm/chasm?style=flat-square&amp;color=8F86A0"></a>
+</p>
+
+<p align="center">
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#build">Build</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#nixos">NixOS</a> ·
+  <a href="COMPATIBILITY.md">Compatibility</a> ·
+  <a href="FORK.md">Why the fork</a> ·
+  <a href="CREDITS.md">Credits</a>
+</p>
 
 **A fast, memory-safe boot manager for UEFI PCs that reads rEFInd and RefindPlus configs and
 themes.**

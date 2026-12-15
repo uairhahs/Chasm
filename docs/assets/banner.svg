@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="t">
+<title id="t">Chasm: a fast, memory-safe boot manager for UEFI PCs</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="320" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1D1923"/><stop offset="1" stop-color="#151217"/></linearGradient>
+<radialGradient id="glow" cx="640" cy="330" r="420" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7C5CF0" stop-opacity=".35"/><stop offset="1" stop-color="#7C5CF0" stop-opacity="0"/></radialGradient>
+<clipPath id="card"><rect width="1280" height="320" rx="24"/></clipPath>
+<clipPath id="ec"><circle cx="32" cy="32" r="24.5"/></clipPath>
+<linearGradient id="eg" x1="0" y1="58" x2="0" y2="6" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#E4D7FF"/><stop offset=".45" stop-color="#A88BFA"/><stop offset="1" stop-color="#A88BFA" stop-opacity="0"/></linearGradient>
+</defs>
+<g clip-path="url(#card)">
+<rect width="1280" height="320" fill="url(#bg)"/>
+<rect width="1280" height="320" fill="url(#glow)"/>
+<!-- emblem and wordmark, 1.9x, centred -->
+<g transform="translate(332 58) scale(1.9)">
+<g clip-path="url(#ec)"><path fill="url(#eg)" d="M21 6 H43 L35 58 H29 Z"/><g fill="#D9D3E3"><rect x="0" y="9" width="21" height="10"/><rect x="0" y="21" width="24" height="10"/><rect x="0" y="33" width="27" height="10"/><rect x="0" y="45" width="29" height="14"/><rect x="43" y="9" width="21" height="10"/><rect x="40" y="21" width="24" height="10"/><rect x="37" y="33" width="27" height="10"/><rect x="35" y="45" width="29" height="14"/></g></g>
+<circle cx="32" cy="32" r="29" fill="none" stroke="#D9D3E3" stroke-width="2.5"/>
+<g transform="translate(86 12)" fill="none" stroke="#D9D3E3" stroke-width="4" stroke-linejoin="miter" stroke-miterlimit="10"><path d="M36 2 H12 A10 10 0 0 0 2 12 V28 A10 10 0 0 0 12 38 H36"/><path transform="translate(50 0)" d="M2 0 V40 M2 20 H34 M34 0 V40"/><path transform="translate(100 0)" d="M2.8 40 L18 5.2 L33.2 40" stroke="#A88BFA"/><path transform="translate(150 0)" d="M36 2 H11 A9 9 0 0 0 2 11 A9 9 0 0 0 11 20 H25 A9 9 0 0 1 34 29 A9 9 0 0 1 25 38 H0"/><path transform="translate(200 0)" d="M2 40 V0 M34 0 V40"/><path transform="translate(200 0)" d="M2 3 L18 27 L34 3"/></g>
+</g>
+<text x="640" y="250" text-anchor="middle" fill="#8F86A0" font-family="Saira, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="26" letter-spacing="1.5">A fast, memory-safe boot manager for UEFI PCs</text>
+</g>
+</svg>
