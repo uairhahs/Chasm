@@ -340,6 +340,9 @@ pub struct Scene<'a> {
     pub tool_icons: &'a [Option<Image>],
     pub selected: Item,
     pub countdown: Option<u32>,
+    /// What the countdown leads to: "Automatic Boot", or "Shutdown" with
+    /// `shutdown_after_timeout` (RefindPlus `TimeoutText`).
+    pub countdown_label: &'a str,
     /// Cursor position, when the mouse is in use.
     pub pointer: Option<(i32, i32)>,
     /// The selected item was chosen and is starting: show only its icon
@@ -544,7 +547,7 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
         }
     }
     if let (Some(font), Some(secs), false) = (&theme.font, scene.countdown, scene.starting) {
-        let text = alloc::format!("Automatic Boot in {secs} Seconds");
+        let text = alloc::format!("{} in {secs} Seconds", scene.countdown_label);
         let y = layout.text_y + line_height(font);
         draw_text(fb, font, &text, (centre, y), ink, clip);
     }

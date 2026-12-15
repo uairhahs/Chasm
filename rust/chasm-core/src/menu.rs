@@ -100,6 +100,8 @@ pub enum Outcome {
     Redraw,
     /// Start this item.
     Start(Item),
+    /// The countdown ran out with `shutdown_after_timeout`: shut down.
+    Shutdown,
 }
 
 /// Menu state.
@@ -119,6 +121,8 @@ pub struct Menu {
     pointer_used: bool,
     /// Milliseconds left during which pointer input is ignored.
     settle_ms: u32,
+    /// The countdown shuts down instead of starting the selection.
+    shutdown_on_timeout: bool,
     /// Distance (|dx| + |dy|, pixels) a hidden pointer must move to wake.
     wake_distance: i32,
     /// Distance moved while hidden.
@@ -169,11 +173,20 @@ impl Menu {
             settle_ms: 0,
             wake_distance: 0,
             drifted: 0,
+            shutdown_on_timeout: false,
             submenus: Vec::new(),
             shortcuts: Vec::new(),
             open: None,
             sub_rows: Vec::new(),
         }
+    }
+
+    /// When the countdown runs out, shut down instead of starting the
+    /// selection (`shutdown_after_timeout`).
+    #[must_use]
+    pub fn shutdown_on_timeout(mut self) -> Self {
+        self.shutdown_on_timeout = true;
+        self
     }
 
     /// Keep a hidden pointer hidden until it has moved `px` (|dx| + |dy|)
@@ -427,7 +440,7 @@ impl Menu {
         let mut outcome = Outcome::Wait;
         for &event in input.iter().chain(&[Event::Tick { ms }]) {
             match self.handle(event) {
-                start @ Outcome::Start(_) => return start,
+                end @ (Outcome::Start(_) | Outcome::Shutdown) => return end,
                 Outcome::Redraw => outcome = Outcome::Redraw,
                 Outcome::Wait => {}
             }
@@ -440,7 +453,11 @@ impl Menu {
         match self.remaining_ms {
             Some(left) if left <= ms => {
                 self.remaining_ms = None;
-                Outcome::Start(self.selected)
+                if self.shutdown_on_timeout {
+                    Outcome::Shutdown
+                } else {
+                    Outcome::Start(self.selected)
+                }
             }
             Some(left) => {
                 let shown = self.countdown();
@@ -495,6 +512,26 @@ impl Menu {
                 self.pointer_to((x, y), down)
             }
         }
+    }
+}
+
+/// What `timeout -1` starts without showing the menu, given the key that
+/// was already pressed at start-up: the default when there is none, a
+/// shortcut key's item, otherwise nothing (show the menu, no countdown).
+/// The sample config documents it so; RefindPlus's code also lets Esc and
+/// Backspace through, and Chasm treats every non-shortcut key that way.
+#[must_use]
+pub fn direct_boot(key: Option<Key>, shortcuts: &[(char, Item)], default: Item) -> Option<Item> {
+    match key {
+        None => Some(default),
+        Some(Key::Char(c)) => {
+            let c = c.to_ascii_uppercase();
+            shortcuts
+                .iter()
+                .find(|(k, _)| *k == c)
+                .map(|&(_, item)| item)
+        }
+        Some(_) => None,
     }
 }
 

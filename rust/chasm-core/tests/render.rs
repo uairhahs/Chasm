@@ -21,6 +21,7 @@ fn scene() -> Scene<'static> {
         tool_icons: &[],
         selected: Item::Entry(0),
         countdown: None,
+        countdown_label: "Automatic Boot",
         pointer: None,
         starting: false,
         tool_titles: &[],
@@ -372,6 +373,7 @@ mod repaint {
             tool_icons: tools,
             selected: Item::Entry(0),
             countdown: Some(3),
+            countdown_label: "Automatic Boot",
             pointer: None,
             starting: false,
             tool_titles: &["Reboot", "Shutdown"],
@@ -387,6 +389,7 @@ mod repaint {
         let after = Scene {
             selected: Item::Entry(1),
             countdown: None,
+            countdown_label: "Automatic Boot",
             ..before
         };
         let areas = repaint(&rich_theme(), &before, &after);
@@ -412,6 +415,7 @@ mod repaint {
         let before = Scene {
             selected: Item::Entry(2),
             countdown: None,
+            countdown_label: "Automatic Boot",
             ..scene(&i, &t)
         };
         let after = Scene {
@@ -790,4 +794,23 @@ mod submenu {
             vec![full]
         );
     }
+}
+
+#[test]
+fn the_countdown_label_can_say_shutdown() {
+    // "Shutdown in 3 Seconds" is 21 cells of 2 px: starts at 960 - 21 = 939.
+    let t = Theme {
+        font: Some(tiny_font()),
+        ..theme()
+    };
+    let icons = [None, None];
+    let s = Scene {
+        countdown: Some(3),
+        countdown_label: "Shutdown",
+        ..two_entries(&icons)
+    };
+    let fb = draw(&t, &s, (1920, 1080));
+    // The tiny font draws only 'A' (cell 33); "Shutdown in 3 Seconds" has
+    // none, so the countdown line is empty where "Automatic" had its 'A'.
+    assert_eq!(fb.pixel(933, 633), [21, 18, 23, 255]);
 }

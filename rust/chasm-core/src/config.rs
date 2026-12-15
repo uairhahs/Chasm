@@ -16,6 +16,11 @@ pub type IncludeLoader<'a> = &'a mut dyn FnMut(&str) -> Option<String>;
 pub struct Config {
     /// Seconds before the default entry boots; `None` when not set.
     pub timeout: Option<u32>,
+    /// `timeout -1` (any negative value): start the default straight away
+    /// without showing the menu (RefindPlus's `DirectBoot`).
+    pub direct_boot: bool,
+    /// When the countdown runs out, shut down instead of starting.
+    pub shutdown_after_timeout: bool,
     /// Manual boot entries (`menuentry` stanzas), in file order.
     pub entries: Vec<MenuEntry>,
     /// PNG font strip, relative to the config's directory or absolute.
@@ -187,7 +192,7 @@ impl Ignored {
             | "disable_esp_filter" | "disable_espfilter" | "scale_ui" | "renderer_direct_gop"
             | "direct_gop_renderer" | "continue_on_warning" | "decouple_key_f10"
             | "icon_row_move" | "icon_row_tune" | "scan_delay" | "ransom_drives"
-            | "windows_recovery_files" | "shutdown_after_timeout" | "write_systemd_vars"
+            | "windows_recovery_files" | "write_systemd_vars"
             | "extra_kernel_version_strings" | "badram_tag_list" | "badram_fix_list"
             | "badram_tag_mode" | "badram_fix_type" | "badram_tag_type" | "badram_tag_wide"
             | "badram_fix_wide" | "max_snapshots" | "max_tags" | "support_gzipped_loaders"
@@ -433,7 +438,12 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
     while let Some(tokens) = lines.next() {
         let value = tokens.get(1).cloned();
         match tokens[0].to_ascii_lowercase().as_str() {
-            "timeout" => config.timeout = value.and_then(|v| v.parse().ok()),
+            "timeout" => {
+                let secs: Option<i64> = value.and_then(|v| v.parse().ok());
+                config.direct_boot = secs.is_some_and(|s| s < 0);
+                config.timeout = secs.map(|s| u32::try_from(s).unwrap_or(0));
+            }
+            "shutdown_after_timeout" => config.shutdown_after_timeout = boolean(&tokens),
             "font" => config.font = value,
             "default_selection" => config.default_selection = list(&tokens[1..]),
             "selection_big" => config.selection_big = value,

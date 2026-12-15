@@ -80,7 +80,17 @@ The same three stages the author used for an earlier Rust port:
 - [x] Countdown, idle pointer reports, mouse, touch, arrows, Enter, F10
 - [x] `default_selection` with `+` and names
 - [ ] `default_selection` digits and time ranges (`1 Linux 3 Windows 08:00 18:00`)
-- [ ] `timeout -1` (DirectBoot), `timeout 0`, `shutdown_after_timeout`
+- [x] `timeout 0`: no countdown
+- [x] `timeout -1` (any negative value, RefindPlus's DirectBoot): start
+      the default without drawing anything, so the firmware's screen stays
+      up. A shortcut key held at start-up starts its item; any other key
+      (Esc, Backspace, Space, arrows...) shows the menu with no countdown,
+      as the sample config documents. Chasm watches for a held key for
+      100 ms where RefindPlus reads the buffer once: firmware may clear it
+      just before starting the boot manager (the VM's does), and a held key
+      repeats only every 30 ms or so.
+- [x] `shutdown_after_timeout`: the countdown reads "Shutdown in N
+      Seconds" and powers off when it ends; Enter and clicks still start
 - [x] Page Up/Down and Home/End as RefindPlus's `UpdateScroll` (a page
       is the whole entry row; Home and End reach across both rows)
 - [x] Esc, Backspace and **Space** go back (close a submenu; on the main

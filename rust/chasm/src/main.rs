@@ -75,7 +75,51 @@ fn run() -> Result<(), String> {
     let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
     let mut startup_notes = startup_notes(&mut fs, &config, &vars);
 
-    let mut display = open_screen(&config);
+    if config.direct_boot {
+        let direct = Direct {
+            fs: &mut fs,
+            dir: &dir,
+            vars: &vars,
+            config: &config,
+            tools: &tools,
+            titles: &titles,
+        };
+        if direct.try_start(Item::Entry(default), &mut startup_notes) {
+            return Ok(());
+        }
+    }
+
+    show_menu(
+        &mut fs,
+        &Paths {
+            dir: &dir,
+            vars: &vars,
+        },
+        &config,
+        &tools,
+        default,
+        startup_notes,
+    )
+}
+
+/// Where Chasm keeps its files: its own directory and its variables.
+struct Paths<'a> {
+    dir: &'a str,
+    vars: &'a str,
+}
+
+/// Show the menu until something starts.
+fn show_menu(
+    fs: &mut FileSystem,
+    paths: &Paths,
+    config: &Config,
+    tools: &[(Tool, Option<String>)],
+    default: usize,
+    mut startup_notes: Vec<String>,
+) -> Result<(), String> {
+    let (dir, vars) = (paths.dir, paths.vars);
+    let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
+    let mut display = open_screen(config);
     let size = display.as_ref().map_or((1024, 768), screen::Screen::size);
     let screen = (
         i32::try_from(size.0).unwrap_or(1024),
@@ -83,17 +127,17 @@ fn run() -> Result<(), String> {
     );
     let geometry = layout(screen, config.entries.len(), tools.len(), config.mouse_size);
     let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
-    let assets = theme::load(&config, &shown, &geometry, size, &mut |path| {
-        read_bytes(&mut fs, &join(&dir, path))
+    let assets = theme::load(config, &shown, &geometry, size, &mut |path| {
+        read_bytes(fs, &join(dir, path))
     });
-    let mut menu = new_menu(&config, &geometry, default, screen, &shown);
-    let (mut mice, mut touch) = open_pointers(&config, screen);
-    announce(&config, tools.len(), &mice, &touch, size);
+    let mut menu = new_menu(config, &geometry, default, screen, &shown);
+    let (mut mice, mut touch) = open_pointers(config, screen);
+    announce(config, tools.len(), &mice, &touch, size);
     let mut keys = KeyLog::default();
     keys.notes.extend(config.ignored_lines());
     keys.notes.append(&mut startup_notes);
     let tool_titles: Vec<&str> = tools.iter().map(|(tool, _)| tool.title()).collect();
-    let submenus = Submenus::new(&config);
+    let submenus = Submenus::new(config);
     let sub_rows = submenus.rows();
     let look = Look {
         titles: &titles,
@@ -103,6 +147,11 @@ fn run() -> Result<(), String> {
         submenus: &submenus,
         sub_rows: &sub_rows,
         hints: !config.hide_hints,
+        countdown_label: if config.shutdown_after_timeout {
+            "Shutdown"
+        } else {
+            "Automatic Boot"
+        },
     };
     let mut redraw = true;
     let mut painter = Painter {
@@ -120,7 +169,7 @@ fn run() -> Result<(), String> {
             redraw = false;
         }
         let mut events = Vec::new();
-        read_keys(&mut fs, &dir, display.as_mut(), &mut keys, &mut events);
+        read_keys(fs, dir, display.as_mut(), &mut keys, &mut events);
         mice.poll(&mut events);
         touch.poll(&mut events);
         boot::stall(POLL);
@@ -128,7 +177,7 @@ fn run() -> Result<(), String> {
             Outcome::Start(item) => {
                 // A submenu entry remembers its entry, so `+` selects it.
                 if let (Item::Entry(i) | Item::Sub(i, _), false) = (item, config.use_nvram) {
-                    remember(&mut fs, &vars, titles[i]);
+                    remember(fs, vars, titles[i]);
                 }
                 if let Item::Tool(t) = item
                     && tools[t].0 == Tool::Exit
@@ -137,12 +186,12 @@ fn run() -> Result<(), String> {
                 }
                 let through_firmware = match item {
                     Item::Entry(i) if config.sync_trust.applies_to(&config.entries[i]) => {
-                        set_boot_next(&mut fs, &vars, &config, i, &mut keys.notes)
+                        set_boot_next(fs, vars, config, i, &mut keys.notes)
                     }
                     _ => false,
                 };
                 let log = diagnostics(display.as_ref(), &mice, &touch, &keys);
-                write_log(&mut fs, &dir, &log);
+                write_log(fs, dir, &log);
                 painter.show_starting(display.as_mut(), &menu, &look);
                 if through_firmware {
                     painter.fade_out(display.as_mut());
@@ -153,14 +202,103 @@ fn run() -> Result<(), String> {
                 }
                 let mut fade_out = || painter.fade_out(display.as_mut());
                 let notes = &mut keys.notes;
-                if let Err(e) = start(&mut fs, &config, &tools, item, &mut fade_out, notes) {
+                if let Err(e) = start(fs, config, tools, item, &mut fade_out, notes) {
                     println!("chasm: {e}");
                 }
                 redraw = true;
             }
+            Outcome::Shutdown => {
+                keys.notes.push("countdown ended: shutting down".into());
+                let log = diagnostics(display.as_ref(), &mice, &touch, &keys);
+                write_log(fs, dir, &log);
+                painter.fade_out(display.as_mut());
+                return reset(ResetType::SHUTDOWN);
+            }
             Outcome::Redraw => redraw = true,
             Outcome::Wait => {}
         }
+    }
+}
+
+/// The key held down at start-up, if any. RefindPlus reads the buffer
+/// once, but firmware may clear it just before starting Chasm, so a held
+/// key (repeating every 30 ms or so) is easily missed: watch for 100 ms.
+fn held_key() -> Option<Key> {
+    const WINDOW_MS: u32 = 100;
+    for _ in 0..WINDOW_MS / POLL_MS {
+        if let Some((key, _)) = read_key() {
+            return Some(key);
+        }
+        boot::stall(POLL);
+    }
+    None
+}
+
+/// Starting an item with `timeout -1`, before anything is drawn: no menu,
+/// no start screen, no fade, so the firmware's own screen stays up.
+struct Direct<'a> {
+    fs: &'a mut FileSystem,
+    dir: &'a str,
+    vars: &'a str,
+    config: &'a Config,
+    tools: &'a [(Tool, Option<String>)],
+    titles: &'a [&'a str],
+}
+
+impl Direct<'_> {
+    /// Read the key held at start-up and start what `timeout -1` says to;
+    /// `false` (with a note) when the menu should show instead.
+    fn try_start(self, default: Item, notes: &mut Vec<String>) -> bool {
+        let shown: Vec<Tool> = self.tools.iter().map(|(t, _)| *t).collect();
+        let key = held_key();
+        let shortcuts = menu::shortcuts(self.config.entries.len(), &shown);
+        let Some(item) = menu::direct_boot(key, &shortcuts, default) else {
+            notes.push(format!("timeout -1: {key:?} pressed; showing the menu"));
+            return false;
+        };
+        match self.launch(item, notes) {
+            Ok(()) => true,
+            Err(e) => {
+                notes.push(format!("timeout -1: {e}; showing the menu"));
+                false
+            }
+        }
+    }
+
+    fn launch(self, item: Item, notes: &mut Vec<String>) -> Result<(), String> {
+        let Direct {
+            fs,
+            dir,
+            vars,
+            config,
+            tools,
+            titles,
+        } = self;
+        notes.push(format!("timeout -1: starting {item:?} without the menu"));
+        if let (Item::Entry(i) | Item::Sub(i, _), false) = (item, config.use_nvram) {
+            remember(fs, vars, titles[i]);
+        }
+        let through_firmware = match item {
+            Item::Entry(i) if config.sync_trust.applies_to(&config.entries[i]) => {
+                set_boot_next(fs, vars, config, i, notes)
+            }
+            _ => false,
+        };
+        let keys = KeyLog {
+            notes: notes.clone(),
+            ..KeyLog::default()
+        };
+        write_log(
+            fs,
+            dir,
+            &diagnostics(None, &Mice::default(), &Touch::default(), &keys),
+        );
+        if through_firmware {
+            let _ = reset(ResetType::COLD);
+            firmware_boot::cancel();
+            notes.push("the firmware did not reset; starting directly".into());
+        }
+        start(fs, config, tools, item, &mut || {}, notes)
     }
 }
 
@@ -406,7 +544,7 @@ fn new_menu(
     screen: (i32, i32),
     tools: &[Tool],
 ) -> Menu {
-    Menu::new(
+    let menu = Menu::new(
         geometry.targets(),
         Item::Entry(default),
         config.timeout.unwrap_or(0),
@@ -415,7 +553,12 @@ fn new_menu(
     .settling(SETTLE_MS)
     .waking_after((screen.0 / 80).max(32))
     .with_submenus(config.entries.iter().map(|e| e.submenus.len()).collect())
-    .with_shortcuts(menu::shortcuts(config.entries.len(), tools))
+    .with_shortcuts(menu::shortcuts(config.entries.len(), tools));
+    if config.shutdown_after_timeout {
+        menu.shutdown_on_timeout()
+    } else {
+        menu
+    }
 }
 
 /// The entry an item belongs to (0 for tools, which have none).
@@ -472,6 +615,7 @@ struct Look<'a> {
     submenus: &'a Submenus,
     sub_rows: &'a [Vec<&'a str>],
     hints: bool,
+    countdown_label: &'a str,
 }
 
 impl<'a> Look<'a> {
@@ -558,6 +702,7 @@ impl Painter {
             tool_icons: &assets.tool_icons,
             selected,
             countdown,
+            countdown_label: look.countdown_label,
             pointer: None,
             starting,
             notice,
