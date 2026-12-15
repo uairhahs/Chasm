@@ -90,7 +90,7 @@ Once booted, `snapper rollback` makes the snapshot permanent.
       variable and the PCR 12 measurement (VM tests in
       `vm/tests/snapshots.rs`)
 - [x] `chasm-snapshots sync` (kept UKIs, entries, ESP space guard), its
-      snapper plugin and pacman hook (`chasm-snapshots/dist/`); host tests
+      snapper plugin and pacman hook (`chasm-snapshots/packaging/`); host tests
 - [x] `chasm-snapshots generator` (installed as
       `chasm-snapshots-generator`) and its dracut module; host tests for
       the units
