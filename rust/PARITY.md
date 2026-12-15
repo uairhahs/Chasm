@@ -85,9 +85,19 @@ The same three stages the author used for an earlier Rust port:
       `scan_driver_dirs`, Ventoy handling
 - [ ] Scanned entries' volume when it has no GUID, label or partition
       name (skipped and logged for now)
-- [ ] Linux kernels: `linux_prefixes`, `scan_all_linux_kernels`,
-      `extra_kernel_version_strings`, version sorting, initrd matching,
-      `refind_linux.conf` options and submenus, `fold_linux_kernels`
+- [x] Linux kernels without `.efi` (`scan_all_linux_kernels`, default on;
+      `linux_prefixes` added to `vmlinuz`, `kernel`, `bzImage`), newest
+      first; initrd matching as `FindInitrd` (same version, most shared
+      characters after it, then shortest); options from
+      `refind_linux.conf` (and its other names) with `%v`; its other lines
+      as submenu entries; `fold_linux_kernels` (default on) puts older
+      kernels in the newest one's submenu; distribution from
+      `os-release` `ID`/`DISTRIB_ID`/`NAME`/`ID_LIKE`, else the path
+- [ ] `extra_kernel_version_strings`; options from `/etc/fstab` or the
+      partition types when there is no `refind_linux.conf` (Chasm passes
+      only `initrd=` then); `CapitalisedCase`'s special cases (Chasm
+      capitalises each word); the first submenu row's
+      `refind_linux.conf` title
 - [ ] `support_gzipped_loaders`
 - [ ] Firmware `Boot####` entries; `dont_scan_firmware`
 - [ ] `windows_recovery_files`

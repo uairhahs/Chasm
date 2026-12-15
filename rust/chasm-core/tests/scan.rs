@@ -247,3 +247,133 @@ fn titles_name_the_volume_as_refindplus_does() {
         "Load Instance: Windows (UEFI) from Volume:- Windows"
     );
 }
+
+mod kernels {
+    use super::*;
+
+    const OPTIONS: &str = "\"Boot with standard options\"  \"root=UUID=abc rw quiet\"\n\"Boot to single-user mode\"    \"root=UUID=abc rw single\"\n";
+
+    fn arch() -> Tree {
+        Tree::default()
+            .add("boot\\vmlinuz-linux", pe(1), 20)
+            .add("boot\\initramfs-linux.img", b"x".to_vec(), 20)
+            .add("boot\\initramfs-linux-fallback.img", b"x".to_vec(), 20)
+            .add("boot\\refind_linux.conf", OPTIONS.into(), 20)
+            .add(
+                "etc\\os-release",
+                b"NAME=\"Arch Linux\"\nID=arch\n".to_vec(),
+                0,
+            )
+    }
+
+    #[test]
+    fn a_kernel_in_boot_is_found_with_its_initrd_and_options() {
+        let found = scan(&mut arch(), &Rules::default(), &here());
+        assert_eq!(loaders(&found), ["\\boot\\vmlinuz-linux"]);
+        let k = &found[0];
+        assert_eq!(k.ostype, Some('L'));
+        assert_eq!(k.title, "Instance: Linux via Stub - Arch");
+        assert_eq!(
+            k.options.as_deref(),
+            Some("root=UUID=abc rw quiet initrd=\\boot\\initramfs-linux.img")
+        );
+        assert_eq!(k.icons[0], "os_arch");
+    }
+
+    #[test]
+    fn the_other_lines_of_refind_linux_conf_are_submenu_entries() {
+        let found = scan(&mut arch(), &Rules::default(), &here());
+        let subs = &found[0].submenus;
+        assert_eq!(subs.len(), 1, "{subs:?}");
+        assert_eq!(
+            subs[0].title,
+            "Boot To Single-user Mode : Current Default Kernel"
+        );
+        assert_eq!(
+            subs[0].options.as_deref(),
+            Some("root=UUID=abc rw single initrd=\\boot\\initramfs-linux.img")
+        );
+    }
+
+    #[test]
+    fn the_initrd_with_the_same_version_and_the_closest_name_is_chosen() {
+        let mut t = Tree::default()
+            .add("boot\\vmlinuz-6.1.4-arch1-1", pe(1), 20)
+            .add(
+                "boot\\initramfs-6.1.4-arch1-1-fallback.img",
+                b"x".to_vec(),
+                20,
+            )
+            .add("boot\\initramfs-6.1.4-arch1-1.img", b"x".to_vec(), 20)
+            .add("boot\\initramfs-6.0.2-arch1-1.img", b"x".to_vec(), 20);
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(
+            found[0].options.as_deref(),
+            Some("initrd=\\boot\\initramfs-6.1.4-arch1-1.img")
+        );
+    }
+
+    #[test]
+    fn older_kernels_fold_into_the_newest_ones_submenu() {
+        let mut t = Tree::default()
+            .add("boot\\vmlinuz-6.1.0", pe(1), 10)
+            .add("boot\\vmlinuz-6.2.0", pe(2), 20)
+            .add("boot\\initrd.img-6.1.0", b"x".to_vec(), 10)
+            .add("boot\\initrd.img-6.2.0", b"x".to_vec(), 20)
+            .add("boot\\refind_linux.conf", "\"Standard\" \"ro\"\n".into(), 0);
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(loaders(&found), ["\\boot\\vmlinuz-6.2.0"]);
+        let subs = &found[0].submenus;
+        assert_eq!(subs.len(), 1, "{subs:?}");
+        assert_eq!(subs[0].title, "Standard : vmlinuz-6.1.0");
+        assert_eq!(subs[0].loader.as_deref(), Some("\\boot\\vmlinuz-6.1.0"));
+        assert_eq!(
+            subs[0].options.as_deref(),
+            Some("ro initrd=\\boot\\initrd.img-6.1.0")
+        );
+    }
+
+    #[test]
+    fn without_folding_each_kernel_is_an_entry() {
+        let mut t = Tree::default().add("boot\\vmlinuz-6.1.0", pe(1), 10).add(
+            "boot\\vmlinuz-6.2.0",
+            pe(2),
+            20,
+        );
+        let rules = Rules {
+            fold_linux_kernels: false,
+            ..Rules::default()
+        };
+        let found = scan(&mut t, &rules, &here());
+        assert_eq!(
+            loaders(&found),
+            ["\\boot\\vmlinuz-6.2.0", "\\boot\\vmlinuz-6.1.0"]
+        );
+    }
+
+    #[test]
+    fn scan_all_linux_kernels_off_skips_kernels_without_efi() {
+        let rules = Rules {
+            scan_all_linux_kernels: false,
+            ..Rules::default()
+        };
+        assert_eq!(scan(&mut arch(), &rules, &here()), Vec::new());
+    }
+
+    #[test]
+    fn percent_v_in_options_is_the_kernel_version_and_no_initrd_is_added() {
+        let mut t = Tree::default()
+            .add("boot\\vmlinuz-6.2.0", pe(2), 20)
+            .add("boot\\initrd.img-6.2.0", b"x".to_vec(), 20)
+            .add(
+                "boot\\refind_linux.conf",
+                "\"Standard\" \"ro initrd=\\boot\\custom-%v.img\"\n".into(),
+                0,
+            );
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(
+            found[0].options.as_deref(),
+            Some("ro initrd=\\boot\\custom-6.2.0.img")
+        );
+    }
+}

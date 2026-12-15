@@ -9,6 +9,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::config::SubEntry;
+
 /// One directory entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
@@ -36,8 +38,14 @@ pub trait Files {
 }
 
 /// The user's scanning settings, added to RefindPlus's built-in lists.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Rules {
+    /// `scan_all_linux_kernels`: kernels without `.efi` are loaders too.
+    pub scan_all_linux_kernels: bool,
+    /// `fold_linux_kernels`: older kernels in a directory become submenu
+    /// entries of the newest.
+    pub fold_linux_kernels: bool,
     /// `dont_scan_dirs`: `dir` or `volume:dir`.
     pub dont_scan_dirs: Vec<String>,
     /// `dont_scan_files`: `name`, `dir\name` or `volume:dir\name`.
@@ -46,6 +54,20 @@ pub struct Rules {
     pub also_scan_dirs: Vec<String>,
     /// `linux_prefixes`: kernel file name prefixes.
     pub linux_prefixes: Vec<String>,
+}
+
+impl Default for Rules {
+    /// RefindPlus's defaults: both Linux settings on, no extra lists.
+    fn default() -> Self {
+        Self {
+            scan_all_linux_kernels: true,
+            fold_linux_kernels: true,
+            dont_scan_dirs: Vec::new(),
+            dont_scan_files: Vec::new(),
+            also_scan_dirs: Vec::new(),
+            linux_prefixes: Vec::new(),
+        }
+    }
 }
 
 /// The volume being scanned.
@@ -70,6 +92,11 @@ pub struct Found {
     pub ostype: Option<char>,
     /// Theme icon names to try, best first (without `.png`).
     pub icons: Vec<String>,
+    /// The command line (Linux kernels: options and `initrd=`).
+    pub options: Option<String>,
+    /// Submenu entries (Linux kernels: `refind_linux.conf` lines and
+    /// folded older kernels).
+    pub submenus: Vec<SubEntry>,
 }
 
 const FALLBACK_DIR: &str = "EFI\\BOOT";
@@ -195,6 +222,8 @@ pub fn scan(files: &mut dyn Files, rules: &Rules, place: &Place) -> Vec<Found> {
         place,
         found: Vec::new(),
         fallback: true,
+        release_read: false,
+        release: None,
     };
     s.windows();
     if s.dir("") {
@@ -247,6 +276,10 @@ struct Scanner<'a> {
     found: Vec<Found>,
     /// Nothing found yet that makes the fallback loader redundant.
     fallback: bool,
+    /// `os-release` has been read (into `release`).
+    release_read: bool,
+    /// The volume's distribution name from `os-release`.
+    release: Option<String>,
 }
 
 impl Scanner<'_> {
@@ -306,7 +339,8 @@ impl Scanner<'_> {
         let mut loaders: Vec<FileEntry> = Vec::new();
         let entries = self.files.list(path);
         for entry in &entries {
-            if entry.dir || !has_suffix(&entry.name.to_ascii_lowercase(), ".efi") {
+            let kernel_name = self.rules.scan_all_linux_kernels && self.kernel_name(&entry.name);
+            if entry.dir || !(has_suffix(&entry.name.to_ascii_lowercase(), ".efi") || kernel_name) {
                 continue;
             }
             let full = join(path, &entry.name);
@@ -328,10 +362,25 @@ impl Scanner<'_> {
         }
         // Newest first (RefindPlus `AddLoaderListEntry`).
         loaders.sort_by_key(|e| core::cmp::Reverse(e.modified));
+        // RefindPlus `ScanLoaderDir`: with `fold_linux_kernels`, kernels
+        // after the first (newest) join its submenu.
+        let mut first_kernel: Option<(usize, String)> = None;
         for entry in &loaders {
             let full = join(path, &entry.name);
             self.not_fallback_if_same(&full);
+            let linux = self.linux_path(&full);
+            if linux
+                && self.rules.fold_linux_kernels
+                && let Some((i, main)) = &first_kernel
+            {
+                let subs = crate::linux::folded_kernel(self.files, main, &full);
+                self.found[*i].submenus.extend(subs);
+                continue;
+            }
             self.add(&full, None);
+            if linux && first_kernel.is_none() {
+                first_kernel = Some((self.found.len() - 1, full));
+            }
         }
         !loaders.is_empty()
     }
@@ -400,46 +449,177 @@ impl Scanner<'_> {
         }
     }
 
+    /// A file name starting with a Linux kernel prefix (RefindPlus
+    /// `LinuxMatchPatterns`: `vmlinuz*`, `kernel*`, `bzImage*`).
+    fn kernel_name(&self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        self.prefixes()
+            .any(|p| lower.starts_with(&p.to_ascii_lowercase()))
+    }
+
+    /// RefindPlus `IsListItemSubstringIn (FullName, LinuxPrefixes)`.
+    fn linux_path(&self, path: &str) -> bool {
+        let lower = path.to_ascii_lowercase();
+        self.prefixes()
+            .any(|p| lower.contains(&p.to_ascii_lowercase()))
+    }
+
+    fn prefixes(&self) -> impl Iterator<Item = &str> {
+        LINUX_PREFIXES
+            .iter()
+            .copied()
+            .chain(self.rules.linux_prefixes.iter().map(String::as_str))
+    }
+
+    fn release(&mut self) -> Option<String> {
+        if !self.release_read {
+            self.release_read = true;
+            self.release = crate::linux::release_name(self.files);
+        }
+        self.release.clone()
+    }
+
     fn add(&mut self, path: &str, title: Option<&str>) {
-        let (title, ostype, icons) = match title {
-            Some(t) => {
-                let ostype = t.starts_with("Instance: Windows").then_some('W');
-                let icons = if ostype == Some('W') {
-                    windows_icons()
-                } else {
-                    alloc::vec!["os_unknown".to_owned()]
-                };
-                (t.to_owned(), ostype, icons)
+        let mut options = None;
+        let mut submenus = Vec::new();
+        let (title, ostype, icons) = if let Some(t) = title {
+            let ostype = t.starts_with("Instance: Windows").then_some('W');
+            let icons = if ostype == Some('W') {
+                windows_icons()
+            } else {
+                alloc::vec!["os_unknown".to_owned()]
+            };
+            (t.to_owned(), ostype, icons)
+        } else {
+            let stub = is_stub(path, &self.rules.linux_prefixes);
+            let release = if stub { self.release() } else { None };
+            let d = describe(
+                path,
+                &self.rules.linux_prefixes,
+                release.as_deref(),
+                self.rules.fold_linux_kernels,
+            );
+            if stub {
+                (options, submenus) =
+                    crate::linux::kernel_details(self.files, path, self.rules.fold_linux_kernels);
             }
-            None => describe(path, &self.rules.linux_prefixes),
+            d
         };
         self.found.push(Found {
             loader: format!("\\{path}"),
             title,
             ostype,
             icons,
+            options,
+            submenus,
         });
     }
 }
 
+/// A Linux kernel started through its EFI stub: a path naming a kernel
+/// prefix that isn't a UKI in `EFI\\Linux` or a GRUB, ELILO or systemd-boot
+/// loader.
+fn is_stub(path: &str, extra_prefixes: &[String]) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let has = |s: &str| lower.contains(&s.to_ascii_lowercase());
+    let uki = lower.starts_with(&format!("{}\\", LINUX_DIR.to_ascii_lowercase()));
+    !uki && !has("\\Elilo")
+        && !has("\\Grub")
+        && !has("\\SystemD")
+        && !has("\\GummiBoot")
+        && LINUX_PREFIXES
+            .iter()
+            .copied()
+            .chain(extra_prefixes.iter().map(String::as_str))
+            .any(has)
+}
+
+/// A kernel's title: "Instance: Linux via Stub - <distribution>", plus
+/// " ::: <version>" when kernels are not folded. The distribution comes
+/// from `os-release`, else `.fc` (Fedora), `.el` (`RedHat`), else a known
+/// name in the path (RefindPlus `GuessLinuxDistribution`); with none, the
+/// path.
+fn describe_stub(
+    path: &str,
+    extra_prefixes: &[String],
+    release: Option<&str>,
+    fold: bool,
+) -> (String, Option<char>, Vec<String>) {
+    let lower = path.to_ascii_lowercase();
+    let guessed = release.map(ToOwned::to_owned).or_else(|| {
+        if lower.contains(".fc") {
+            Some("Fedora".to_owned())
+        } else if lower.contains(".el") {
+            Some("RedHat".to_owned())
+        } else {
+            DISTROS
+                .iter()
+                .find(|d| lower.contains(&d.to_ascii_lowercase()))
+                .map(|d| (*d).to_owned())
+        }
+    });
+    let Some(name) = guessed else {
+        return (
+            path.to_owned(),
+            Some('L'),
+            alloc::vec!["os_linux".to_owned()],
+        );
+    };
+    let show = if name.eq_ignore_ascii_case("LinuxMint") {
+        "Mint".to_owned()
+    } else if name.to_ascii_lowercase().contains("opensuse") {
+        "OpenSUSE".to_owned()
+    } else {
+        name
+    };
+    let icons = alloc::vec![
+        format!("os_{}", show.to_ascii_lowercase()),
+        "os_linux".to_owned()
+    ];
+    let title = if fold {
+        format!("Instance: Linux via Stub - {show}")
+    } else {
+        let kern = file_name(path);
+        let kern = kern.strip_suffix(".signed").unwrap_or(kern);
+        let mut tmp = kern;
+        for p in LINUX_PREFIXES
+            .iter()
+            .copied()
+            .chain(extra_prefixes.iter().map(String::as_str))
+        {
+            if let Some(rest) = kern.strip_prefix(&format!("{p}-")) {
+                tmp = if rest.contains('-') { rest } else { kern };
+                if let Some(after) = tmp.strip_prefix("linux-")
+                    && after.contains('-')
+                {
+                    tmp = after;
+                }
+                break;
+            }
+        }
+        format!("Instance: Linux via Stub - {show} ::: {tmp}")
+    };
+    (title, Some('L'), icons)
+}
+
 /// RefindPlus `AddLoaderEntry` for a loader found by scanning (no title
 /// given): its title, OS type and icons, from its path.
-fn describe(path: &str, extra_prefixes: &[String]) -> (String, Option<char>, Vec<String>) {
+fn describe(
+    path: &str,
+    extra_prefixes: &[String],
+    release: Option<&str>,
+    fold: bool,
+) -> (String, Option<char>, Vec<String>) {
     let lower = path.to_ascii_lowercase();
     let has = |s: &str| lower.contains(&s.to_ascii_lowercase());
     let uki = lower.starts_with(&format!("{}\\", LINUX_DIR.to_ascii_lowercase()));
     let elilo = !uki && has("\\Elilo");
     let grub = !uki && !elilo && has("\\Grub");
     let sdboot = !uki && !elilo && !grub && (has("\\SystemD") || has("\\GummiBoot"));
-    let stub = !uki
-        && !elilo
-        && !grub
-        && !sdboot
-        && LINUX_PREFIXES
-            .iter()
-            .copied()
-            .chain(extra_prefixes.iter().map(String::as_str))
-            .any(has);
+    let stub = is_stub(path, extra_prefixes);
+    if stub {
+        return describe_stub(path, extra_prefixes, release, fold);
+    }
     let ostype = if uki || stub {
         Some('L')
     } else if elilo {

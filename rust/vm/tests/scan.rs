@@ -70,3 +70,28 @@ fn dont_scan_dirs_skips_a_directory() {
     let (_s, vm) = boot("scan-dont-dir", "timeout 1\ndont_scan_dirs EFI/ubuntu\n");
     assert!(menu(&vm).contains("(0 entries"), "{}", vm.serial());
 }
+
+#[test]
+fn a_kernel_in_boot_starts_with_its_initrd_and_refind_linux_conf_options() {
+    let scratch = Scratch::new("scan-kernel");
+    Esp::new()
+        .copy("boot/vmlinuz-6.2.0", &efi("chasm-payload"))
+        .file("boot/initrd.img-6.2.0", "initrd")
+        .file(
+            "boot/refind_linux.conf",
+            "\"Standard\" \"root=PARTUUID=abc rw\"\n\"Single\" \"root=PARTUUID=abc single\"\n",
+        )
+        .file("etc/os-release", "ID=debian\n")
+        .data_disk(&scratch, GUID, "Linux filesystem", "ROOT");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", "timeout 1\n");
+    let vm = Vm::boot(&scratch, &esp, Options::default());
+    let line = vm.wait_for("chasm-payload options:", Duration::from_secs(60));
+    assert_eq!(
+        line.as_deref(),
+        Some(r"chasm-payload options: [root=PARTUUID=abc rw initrd=\boot\initrd.img-6.2.0]"),
+        "{}",
+        vm.serial()
+    );
+}

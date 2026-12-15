@@ -74,3 +74,12 @@ fn scanning_settings_are_no_longer_reported_as_ignored() {
     );
     assert!(c.ignored.is_empty(), "{:?}", c.ignored);
 }
+
+#[test]
+fn linux_kernel_settings_default_on_and_can_be_turned_off() {
+    let c = conf("");
+    assert!(c.scan_all_linux_kernels && c.fold_linux_kernels);
+    let c = conf("scan_all_linux_kernels false\nfold_linux_kernels off");
+    assert!(!c.scan_all_linux_kernels && !c.fold_linux_kernels);
+    assert!(c.ignored.is_empty(), "{:?}", c.ignored);
+}

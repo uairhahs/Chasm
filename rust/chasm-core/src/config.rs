@@ -74,6 +74,11 @@ pub struct Config {
     pub also_scan_dirs: Vec<String>,
     /// `linux_prefixes`: kernel file name prefixes.
     pub linux_prefixes: Vec<String>,
+    /// `scan_all_linux_kernels` (default on): kernels without `.efi` too.
+    pub scan_all_linux_kernels: bool,
+    /// `fold_linux_kernels` (default on): older kernels in a directory
+    /// become submenu entries of the newest.
+    pub fold_linux_kernels: bool,
 }
 
 /// One `scanfor` source. RefindPlus reads each word's first letter.
@@ -212,7 +217,6 @@ impl Ignored {
             | "also_scan_tool_dirs" | "dont_scan_tools" | "dont_scan_firmware" | "scan_driver_dirs"
             | "don't_scan_tools" | "don't_scan_firmware"
             | "small_icon_size" | "big_icon_size" | "screensaver" | "textonly" | "textmode"
-            | "scan_all_linux_kernels" | "fold_linux_kernels"
             | "transient_boot" | "ignore_previous_boot" | "hidden_icons_ignore"
             | "ignore_hidden_icons" | "hidden_icons_external" | "external_hidden_icons"
             | "hidden_icons_prefer" | "prefer_hidden_icons" | "renderer_text"
@@ -458,6 +462,8 @@ pub fn parse(text: &str, include: IncludeLoader) -> Config {
         sync_trust: SyncTrust::chasm_default(),
         scanfor: DEFAULT_SCANFOR.to_vec(),
         dont_scan_volumes: alloc::vec!["LRS_ESP".into()],
+        scan_all_linux_kernels: true,
+        fold_linux_kernels: true,
         ..Config::default()
     };
     read(&mut config, text, Some(include));
@@ -558,6 +564,8 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
             "dont_scan_files" | "don't_scan_files" => strings(&tokens, &mut config.dont_scan_files),
             "also_scan_dirs" => strings(&tokens, &mut config.also_scan_dirs),
             "linux_prefixes" => strings(&tokens, &mut config.linux_prefixes),
+            "scan_all_linux_kernels" => config.scan_all_linux_kernels = boolean(&tokens),
+            "fold_linux_kernels" => config.fold_linux_kernels = boolean(&tokens),
             // RefindPlus ignores these when malformed.
             "screen_rgb" | "include" => {}
             "menuentry" => {
@@ -718,7 +726,7 @@ fn read_submenu(
 /// Split one line the way RefindPlus's `ReadTokenLine` does: tokens are
 /// separated by space, tab, `=` and `,`; `#` starts a comment; `"` toggles
 /// quoting and `""` is a literal quote; unquoted `/` becomes `\`.
-fn tokenize(line: &str) -> Vec<String> {
+pub(crate) fn tokenize(line: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut chars = line.chars().peekable();
     let mut quoted = false;

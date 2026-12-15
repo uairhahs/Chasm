@@ -143,6 +143,8 @@ pub fn entries(
         dont_scan_files: config.dont_scan_files.clone(),
         also_scan_dirs: config.also_scan_dirs.clone(),
         linux_prefixes: config.linux_prefixes.clone(),
+        scan_all_linux_kernels: config.scan_all_linux_kernels,
+        fold_linux_kernels: config.fold_linux_kernels,
     };
     let wants_scan = config.scanfor.iter().any(|s| *s != ScanFor::Manual);
     let disks = if wants_scan {
@@ -226,6 +228,8 @@ pub fn entries(
                     volume: vec![spec.clone()],
                     ostype: f.ostype,
                     icon_names: f.icons,
+                    options: f.options,
+                    submenus: f.submenus,
                     ..MenuEntry::default()
                 });
             }
