@@ -374,7 +374,7 @@ fn gpt_disk_with(
     if bios_boot {
         let _ = writeln!(
             script,
-            "start={BIOS_BOOT_LBA}, size=2048, type=21686148-6E49-704E-6564-656E6F744E6F, name=\"BIOS boot partition\""
+            "start={BIOS_BOOT_LBA}, size=2048, type=21686148-6449-6E6F-744E-656564454649, name=\"BIOS boot partition\""
         );
     }
     let mut sfdisk = Command::new("sfdisk")

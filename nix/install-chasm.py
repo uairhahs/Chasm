@@ -119,7 +119,9 @@ def install_extra_files(esp: Path, files: dict, manifest: Path) -> None:
     atomic_write(manifest, json.dumps(sorted(files), indent=1).encode())
 
 
-BIOS_BOOT_TYPE = "21686148-6E49-704E-6564-656E6F744E6F"
+# GPT type of a BIOS boot partition, as GRUB and gdisk (EF02) use it: the
+# bytes spell "Hah!IdontNeedEFI".
+BIOS_BOOT_TYPE = "21686148-6449-6E6F-744E-656564454649"
 
 
 def write_at(device: str, offset: int, data: bytes) -> None:
