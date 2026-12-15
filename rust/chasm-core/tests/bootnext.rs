@@ -265,3 +265,32 @@ fn which_entries_go_through_the_firmware() {
     let all = parse("sync_trust linux similar\n").sync_trust;
     assert!(all.applies_to(&linux) && all.applies_to(&other) && !all.applies_to(&windows));
 }
+
+/// Chasm finds its own directory from its loaded image's file path. Read
+/// from the nodes themselves, not through the firmware's `DevicePathToText`:
+/// OpenDuet (BIOS machines) doesn't provide that protocol.
+#[test]
+fn file_path_text_reads_a_loaded_image_path_without_the_firmware() {
+    let path = [file(r"\EFI\OC\OpenCore.efi"), end()].concat();
+    assert_eq!(
+        bootnext::file_path_text(&path).as_deref(),
+        Some(r"\EFI\OC\OpenCore.efi")
+    );
+}
+
+#[test]
+fn file_path_text_joins_split_file_path_nodes() {
+    let path = [file(r"\EFI\chasm"), file("chasm_x64.efi"), end()].concat();
+    assert_eq!(
+        bootnext::file_path_text(&path).as_deref(),
+        Some(r"\EFI\chasm\chasm_x64.efi")
+    );
+}
+
+#[test]
+fn file_path_text_is_none_without_a_file_path_node() {
+    assert_eq!(
+        bootnext::file_path_text(&[hd(GUID_BYTES, true), end()].concat()),
+        None
+    );
+}

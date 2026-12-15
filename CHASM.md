@@ -142,7 +142,20 @@ with older generations in its submenu, and writes `loader/loader.conf`
 naming the current generation as the default. Options:
 `configurationLimit`, `installAsRemovable`, `defaultSelection`, `theme`,
 `extraFiles` (files to copy to the ESP, such as a UEFI shell for
-`showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`.
+`showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`, and `bios`
+(below).
+
+**Machines with only a legacy BIOS** (a VPS, an old PC):
+`boot.loader.chasm.bios = { enable = true; device = "/dev/vda"; }` installs
+Chasm's boot code as GRUB lays out its own. Stage 1 (`rust/bios/stage1.nasm`)
+replaces the first 440 bytes of the disk's MBR; the partition table stays.
+Stage 2 is OpenDuet, OpenCore's small UEFI environment (BSD-3-Clause,
+prebuilt from OpenCore's release). It goes as raw sectors in the BIOS boot
+partition on a GPT disk, or the gap before the first partition on an MBR
+disk: where GRUB keeps its `core.img`. OpenDuet reads the ESP (any FAT) and
+starts Chasm, installed there as `EFI/OC/OpenCore.efi`. The kernel then
+sees OpenDuet's UEFI, so `/sys/firmware/efi` exists. Moving a machine from
+GRUB is one switch: Chasm's install overwrites GRUB's two stages.
 
 Chasm speaks systemd's Boot Loader Interface, so the usual tools work
 with it: `bootctl status` and `bootctl list` show Chasm and its entries,
@@ -153,5 +166,6 @@ chosen that way starts from the NixOS entry itself.
 Not yet: Secure Boot signing, initrd secrets (`boot.initrd.secrets`),
 boot counting.
 
-`nix flake check` runs a NixOS VM test that boots a machine built with the
-module through Chasm.
+`nix flake check` runs two NixOS VM tests: a UEFI machine built with the
+module boots through Chasm, and a BIOS machine moves from GRUB to Chasm and
+boots through stage 1, OpenDuet and Chasm.

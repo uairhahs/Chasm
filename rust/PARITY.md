@@ -27,7 +27,8 @@ The same three stages the author used for an earlier Rust port:
   on and they would be untested code:
   - **Mac-only:** listed under "Accepted, no effect" below.
   - **Legacy BIOS (CSM) booting:** `scanfor hdbios,biosexternal,cd`,
-    `uefi_deep_legacy_scan`, `disable_legacy_sync`.
+    `uefi_deep_legacy_scan`, `disable_legacy_sync`. (Chasm itself runs on
+    BIOS machines: see "Machines with only a legacy BIOS" below.)
 - Filesystem drivers (ext4, btrfs, ...), `gptsync` and the MOK tools stay
   separate EFI programs, as with RefindPlus; Chasm (Rust) loads and starts
   them, it doesn't reimplement them.
@@ -250,6 +251,31 @@ attestation sees an unusual boot chain.
 What this can't promise: anti-cheat vendors don't publish their checks.
 Chasm can only make the boot chain identical to a native one, and prove
 that with the PCRs.
+
+### Machines with only a legacy BIOS
+
+Goal: Chasm boots machines whose firmware is a legacy BIOS (VPSes, old
+PCs), so a fleet can use one boot manager everywhere.
+
+- [x] Stage 1 (`rust/bios/stage1.nasm`), laid out as GRUB's `boot.img`: the
+      MBR's first 440 bytes, reading stage 2 by LBA from where the
+      installer says (patched at offset 0x10), no filesystem involved
+- [x] Stage 2: OpenDuet (OpenCore's UEFI environment, BSD-3-Clause,
+      `nix/openduet.nix`), entered as OpenCore's `boot1f32` enters it;
+      it starts `\EFI\OC\OpenCore.efi`, which is Chasm. OpenCore's own
+      `boot0`/`boot1f32` aren't used: FAT32-only, Apple Public Source
+      License, and they hung on an MBR disk in the NixOS test
+- [x] Chasm finds its own directory without `DevicePathToText`, which
+      OpenDuet doesn't provide (`bootnext::file_path_text`)
+- [x] VM tests (`vm/tests/bios.rs`): SeaBIOS, a GPT disk with a BIOS boot
+      partition and a FAT16 ESP; a stanza and a BLS entry start
+- [x] NixOS module `boot.loader.chasm.bios` (stage 2 in the BIOS boot
+      partition or the MBR gap, as GRUB embeds `core.img`); NixOS VM test
+      moving an MBR machine from GRUB to Chasm and booting NixOS
+- [ ] Chasm holds its own volume open exclusively while a loader runs; a
+      loader opening that volume exclusively too fails (the test payload
+      opens it as Linux's EFI stub and GRUB do, non-exclusively)
+- [ ] Try on real hardware and a real VPS
 
 ### NixOS
 

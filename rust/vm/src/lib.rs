@@ -132,6 +132,8 @@ pub struct Esp {
     /// Partition GUID when the ESP is a GPT disk rather than a bare FAT
     /// image (real machines have GPT; the firmware then reports a GUID).
     gpt: Option<String>,
+    /// Chasm's BIOS boot code installed, for a BIOS machine (`Esp::bios`).
+    bios: bool,
 }
 
 impl Esp {
@@ -167,6 +169,20 @@ impl Esp {
         self
     }
 
+    /// Make the ESP bootable on a machine with only a legacy BIOS, as
+    /// `boot.loader.chasm.bios` does on a GPT disk: Chasm's stage 1 as the
+    /// MBR's boot code, stage 2 (OpenDuet) in a BIOS boot partition after
+    /// the ESP. The ESP is FAT16, which OpenDuet's own FAT driver reads.
+    /// OpenDuet then starts `\EFI\OC\OpenCore.efi`.
+    #[must_use]
+    pub fn bios(mut self) -> Self {
+        self.bios = true;
+        if self.gpt.is_none() {
+            self.gpt = Some("5e1f2d3c-4b5a-4968-8776-a5b4c3d2e1f0".to_owned());
+        }
+        self
+    }
+
     fn image(&self, scratch: &Scratch) -> PathBuf {
         let img = scratch.path().join("esp.img");
         match &self.gpt {
@@ -174,7 +190,17 @@ impl Esp {
             Some(guid) => {
                 let fat = scratch.path().join("esp.fat");
                 self.fat(&fat, &scratch.path().join("staged"), None);
-                gpt_disk(&fat, &img, guid, ESP_TYPE, "EFI system partition");
+                gpt_disk_with(
+                    &fat,
+                    &img,
+                    guid,
+                    ESP_TYPE,
+                    "EFI system partition",
+                    self.bios,
+                );
+                if self.bios {
+                    install_bios(&img);
+                }
             }
         }
         img
@@ -202,7 +228,10 @@ impl Esp {
         let _ = std::fs::remove_file(img);
         run(Command::new("truncate").args(["-s", "64M"]).arg(img));
         let mut mformat = Command::new("mformat");
-        mformat.arg("-i").arg(img).arg("-F");
+        mformat.arg("-i").arg(img);
+        if !self.bios {
+            mformat.arg("-F");
+        }
         if let Some(label) = label {
             mformat.args(["-v", label]);
         }
@@ -232,6 +261,55 @@ impl Esp {
                 .arg(format!("::/{path}")));
         }
     }
+}
+
+/// Chasm's BIOS boot code (`nix/bios.nix`, built with Nix): `stage1.bin`
+/// and `stage2.bin`.
+///
+/// # Panics
+/// If `nix-build` is missing or fails.
+#[must_use]
+pub fn bios_files() -> PathBuf {
+    static BIOS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BIOS.get_or_init(|| {
+        let out = Command::new("nix-build")
+            .arg(workspace().join("../nix/bios.nix"))
+            .args(["-I", "nixpkgs=flake:nixpkgs", "--no-out-link"])
+            .output()
+            .expect("nix-build (the BIOS boot code is built with Nix)");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+    })
+    .clone()
+}
+
+/// First sector of the BIOS boot partition `gpt_disk` adds after the ESP.
+const BIOS_BOOT_LBA: u64 = 65 * (1 << 20) / 512;
+
+/// Write stage 2 into the disk's BIOS boot partition and stage 1, pointing
+/// at it, over the first 440 bytes of the MBR (as install-chasm does).
+fn install_bios(disk: &Path) {
+    let files = bios_files();
+    let stage2 = std::fs::read(files.join("stage2.bin")).unwrap();
+    let mut stage1 = std::fs::read(files.join("stage1.bin")).unwrap();
+    assert_eq!(stage1.len(), 440);
+    stage1[0x10..0x18].copy_from_slice(&BIOS_BOOT_LBA.to_le_bytes());
+    let sectors = u16::try_from(stage2.len().div_ceil(512)).unwrap();
+    stage1[0x18..0x1a].copy_from_slice(&sectors.to_le_bytes());
+    patch(disk, BIOS_BOOT_LBA * 512, &stage2);
+    patch(disk, 0, &stage1);
+}
+
+/// Overwrite `bytes` at `offset` in `file`.
+fn patch(file: &Path, offset: u64, bytes: &[u8]) {
+    use std::io::Seek;
+    let mut out = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+    out.seek(std::io::SeekFrom::Start(offset)).unwrap();
+    out.write_all(bytes).unwrap();
 }
 
 fn run(cmd: &mut Command) {
@@ -269,15 +347,36 @@ const BASIC_DATA_TYPE: &str = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
 /// Write `disk`: GPT with one 64 MiB partition (`part_type`, `part_guid`,
 /// `part_name`) at 1 MiB holding the FAT image `fat`.
 fn gpt_disk(fat: &Path, disk: &Path, part_guid: &str, part_type: &str, part_name: &str) {
+    gpt_disk_with(fat, disk, part_guid, part_type, part_name, false);
+}
+
+/// `gpt_disk`, and with `bios_boot` a 1 MiB BIOS boot partition after the
+/// FAT one (at `BIOS_BOOT_LBA`), as GRUB and Chasm's stage 2 use.
+fn gpt_disk_with(
+    fat: &Path,
+    disk: &Path,
+    part_guid: &str,
+    part_type: &str,
+    part_name: &str,
+    bios_boot: bool,
+) {
     use std::io::{Seek, SeekFrom, Write};
     const MIB: u64 = 1 << 20;
     let _ = std::fs::remove_file(disk);
-    run(Command::new("truncate").args(["-s", "66M"]).arg(disk));
-    let script = format!(
+    run(Command::new("truncate")
+        .args(["-s", if bios_boot { "67M" } else { "66M" }])
+        .arg(disk));
+    let mut script = format!(
         // A fixed disk GUID: the GPT header is measured into PCR 5.
         "label: gpt\nlabel-id: 6B1C2E5A-7F31-4C8B-9D2E-0A4B5C6D7E8F\nstart=2048, size={}, type={part_type}, uuid={part_guid}, name=\"{part_name}\"\n",
         64 * MIB / 512
     );
+    if bios_boot {
+        let _ = writeln!(
+            script,
+            "start={BIOS_BOOT_LBA}, size=2048, type=21686148-6E49-704E-6564-656E6F744E6F, name=\"BIOS boot partition\""
+        );
+    }
     let mut sfdisk = Command::new("sfdisk")
         .args(["--quiet", "--no-reread", "--no-tell-kernel"])
         .arg(disk)
@@ -319,6 +418,9 @@ pub struct Options {
     /// Give QEMU no boot order. With one, OVMF deletes every `Boot####`
     /// entry QEMU doesn't list at each start, which real firmware doesn't.
     pub keep_boot_entries: bool,
+    /// A machine with only a legacy BIOS (QEMU's SeaBIOS, i440FX, as on a
+    /// VPS) instead of OVMF; pair it with `Esp::bios`.
+    pub bios: bool,
 }
 
 /// A running VM.
@@ -350,42 +452,39 @@ impl Vm {
     #[must_use]
     pub fn reboot(scratch: &Scratch, options: Options) -> Self {
         let img = scratch.path().join("esp.img");
-        let vars = nvram(scratch, options);
-        let code = firmware(if options.secure_boot {
-            "edk2-x86_64-secure-code.fd"
-        } else {
-            "edk2-x86_64-code.fd"
-        });
         let qmp_path = scratch.path().join("qmp.sock");
         let mut cmd = Command::new("qemu-system-x86_64");
-        cmd.args([
-            "-machine",
-            "q35,smm=on,i8042=off",
-            "-accel",
-            "kvm",
-            "-m",
-            "512",
-            "-display",
-            "none",
-        ])
-        .arg("-drive")
-        .arg(format!(
-            "if=pflash,format=raw,unit=0,readonly=on,file={}",
-            code.display()
-        ))
-        .arg("-drive")
-        .arg(format!(
-            "if=pflash,format=raw,unit=1,file={}",
-            vars.display()
-        ))
-        .arg("-drive")
-        .arg(format!("if=none,id=esp,format=raw,file={}", img.display()))
-        .arg("-device")
-        .arg(if options.keep_boot_entries {
-            "virtio-blk-pci,drive=esp".to_owned()
+        if options.bios {
+            // QEMU's own firmware is SeaBIOS: no flash drives to give it.
+            cmd.args(["-machine", "pc"]);
         } else {
-            "virtio-blk-pci,drive=esp,bootindex=0".to_owned()
-        });
+            let vars = nvram(scratch, options);
+            let code = firmware(if options.secure_boot {
+                "edk2-x86_64-secure-code.fd"
+            } else {
+                "edk2-x86_64-code.fd"
+            });
+            cmd.args(["-machine", "q35,smm=on,i8042=off"])
+                .arg("-drive")
+                .arg(format!(
+                    "if=pflash,format=raw,unit=0,readonly=on,file={}",
+                    code.display()
+                ))
+                .arg("-drive")
+                .arg(format!(
+                    "if=pflash,format=raw,unit=1,file={}",
+                    vars.display()
+                ));
+        }
+        cmd.args(["-accel", "kvm", "-m", "512", "-display", "none"])
+            .arg("-drive")
+            .arg(format!("if=none,id=esp,format=raw,file={}", img.display()))
+            .arg("-device")
+            .arg(if options.keep_boot_entries {
+                "virtio-blk-pci,drive=esp".to_owned()
+            } else {
+                "virtio-blk-pci,drive=esp,bootindex=0".to_owned()
+            });
         let data = scratch.path().join("data.img");
         if data.exists() {
             cmd.arg("-drive")

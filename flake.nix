@@ -25,6 +25,7 @@
     {
       packages.${system} = rec {
         chasm = pkgs.callPackage ./nix/package.nix { };
+        bios = import ./nix/bios.nix { inherit pkgs; };
         default = chasm;
       };
 
@@ -35,6 +36,7 @@
 
       checks.${system} = {
         nixos = pkgs.testers.runNixOSTest (import ./nix/test.nix self);
+        nixos-bios = pkgs.testers.runNixOSTest (import ./nix/test-bios.nix self);
       };
 
       formatter.${system} = pkgs.nixfmt-tree;

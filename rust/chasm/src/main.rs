@@ -898,7 +898,7 @@ impl Touch {
 /// The directory chasm was loaded from, e.g. `\EFI\BOOT`.
 fn own_dir() -> Option<String> {
     let image = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle()).ok()?;
-    let path = image.file_path()?.to_string();
+    let path = chasm_core::bootnext::file_path_text(image.file_path()?.as_bytes())?;
     Some(
         path.rsplit_once('\\')
             .map_or(String::new(), |(dir, _)| dir.to_string()),

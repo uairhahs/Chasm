@@ -119,15 +119,77 @@ def install_extra_files(esp: Path, files: dict, manifest: Path) -> None:
     atomic_write(manifest, json.dumps(sorted(files), indent=1).encode())
 
 
+BIOS_BOOT_TYPE = "21686148-6E49-704E-6564-656E6F744E6F"
+
+
+def write_at(device: str, offset: int, data: bytes) -> None:
+    """Write `data` at `offset` in `device` unless it is already there."""
+    with open(device, "r+b") as f:
+        f.seek(offset)
+        if f.read(len(data)) == data:
+            return
+        f.seek(offset)
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def stage2_place(device: str, sectors: int) -> int:
+    """Where stage 2 goes, as GRUB embeds its core.img: a GPT disk's BIOS
+    boot partition, or an MBR disk's gap before its first partition. The
+    first sector (LBA) of that space; exits if there is none or it's too
+    small."""
+    table = json.loads(subprocess.run(
+        ["sfdisk", "--json", device], check=True, capture_output=True, text=True,
+    ).stdout)["partitiontable"]
+    if table.get("sectorsize", 512) != 512:
+        sys.exit(f"install-chasm: {device} has {table['sectorsize']}-byte sectors; Chasm's stage 1 reads 512")
+    parts = table.get("partitions", [])
+    if table["label"] == "gpt":
+        bios = [p for p in parts if p["type"].upper() == BIOS_BOOT_TYPE]
+        if not bios:
+            sys.exit(f"install-chasm: {device} has no BIOS boot partition (type {BIOS_BOOT_TYPE}) for stage 2")
+        start, room = bios[0]["start"], bios[0]["size"]
+    elif table["label"] == "dos":
+        start = 1
+        room = min((p["start"] for p in parts), default=0) - 1
+    else:
+        sys.exit(f"install-chasm: {device}: unknown partition table {table['label']!r}")
+    if room < sectors:
+        sys.exit(f"install-chasm: {device}: {room} sectors for stage 2, which needs {sectors}")
+    return start
+
+
+def install_bios(device: str, files: Path) -> None:
+    """Chasm's BIOS boot code, as GRUB installs its own: stage 2 (OpenDuet)
+    as raw sectors (stage2_place), then stage 1, told where stage 2 is, over
+    the first 440 bytes of `device`'s MBR. The disk signature and partition
+    table after them stay as they are. Stage 2 goes first, so the MBR never
+    points at a stage 2 that isn't there."""
+    stage2 = (files / "stage2.bin").read_bytes()
+    sectors = -(-len(stage2) // 512)
+    stage1 = bytearray((files / "stage1.bin").read_bytes())
+    if len(stage1) != 440 or stage1[3:9] != b"CHASM1":
+        sys.exit("install-chasm: stage1.bin is not Chasm's stage 1")
+    lba = stage2_place(device, sectors)
+    stage1[0x10:0x18] = lba.to_bytes(8, "little")
+    stage1[0x18:0x1A] = sectors.to_bytes(2, "little")
+    write_at(device, lba * 512, stage2)
+    write_at(device, 0, bytes(stage1))
+
+
 def main() -> None:
     settings = json.loads(Path(sys.argv[1]).read_text())
     esp = Path(settings["efiSysMountPoint"])
-    chasm_dir = esp / "EFI" / "chasm"
+    bios = settings.get("bios")
+    # OpenDuet starts only EFI/OC/OpenCore.efi.
+    chasm_dir = esp / "EFI" / ("OC" if bios else "chasm")
+    chasm_file = "OpenCore.efi" if bios else "chasm_x64.efi"
     nixos_dir = esp / "EFI" / "nixos"
     entries_dir = esp / "loader" / "entries"
 
     # Chasm, its config and theme.
-    atomic_copy(Path(settings["efi"]), chasm_dir / "chasm_x64.efi")
+    atomic_copy(Path(settings["efi"]), chasm_dir / chasm_file)
     if settings["installAsRemovable"]:
         atomic_copy(Path(settings["efi"]), esp / "EFI" / "BOOT" / "BOOTX64.EFI")
     atomic_write(chasm_dir / "config.conf", settings["config"].encode())
@@ -187,7 +249,9 @@ def main() -> None:
         # default_selection decides; a loader.conf default would override it.
         (esp / "loader" / "loader.conf").unlink(missing_ok=True)
 
-    if settings["canTouchEfiVariables"]:
+    if bios:
+        install_bios(bios["device"], Path(bios["files"]))
+    elif settings["canTouchEfiVariables"]:
         register(esp, "Chasm", "\\EFI\\chasm\\chasm_x64.efi")
 
     os.sync()

@@ -1,6 +1,8 @@
 //! Test payload for chasm's VM tests: prints the path it was loaded from on
 //! the console (which OVMF mirrors to the serial port) and powers off;
-//! one whose path contains "slow" waits 10 s first.
+//! one whose path contains "slow" waits 10 s first. The path and options
+//! also go to `\chasm-payload.log` on its own volume, for firmware with no
+//! serial console (OpenDuet on a BIOS machine).
 #![no_std]
 #![no_main]
 
@@ -15,7 +17,7 @@ fn main() -> Status {
     uefi::helpers::init().unwrap();
     let path = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
         .ok()
-        .and_then(|image| image.file_path().map(alloc::string::ToString::to_string));
+        .and_then(|image| image.file_path().map(|p| file_path(p.as_bytes())));
     println!("chasm-payload started: {}", path.as_deref().unwrap_or("?"));
     let options = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
         .ok()
@@ -29,6 +31,11 @@ fn main() -> Status {
         "chasm-payload options: [{}]",
         options.as_deref().unwrap_or("")
     );
+    write_log(&alloc::format!(
+        "chasm-payload started: {}\nchasm-payload options: [{}]\n",
+        path.as_deref().unwrap_or("?"),
+        options.as_deref().unwrap_or("")
+    ));
     // What the boot manager reported through systemd's Boot Loader
     // Interface, as an OS would read it.
     for name in [cstr16!("LoaderEntrySelected"), cstr16!("LoaderInfo")] {
@@ -59,6 +66,78 @@ fn main() -> Status {
 }
 
 extern crate alloc;
+
+/// The file-path nodes of a device path, joined: read from the bytes, as
+/// OpenDuet has no `DevicePathToText` for `to_string` to use.
+fn file_path(bytes: &[u8]) -> alloc::string::String {
+    let mut path = alloc::string::String::new();
+    let mut rest = bytes;
+    while rest.len() >= 4 && rest[0] != 0x7f {
+        let len = usize::from(u16::from_le_bytes([rest[2], rest[3]]));
+        if len < 4 || len > rest.len() {
+            break;
+        }
+        if rest[0] == 4 && rest[1] == 4 {
+            let units = rest[4..len]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .take_while(|&u| u != 0);
+            if !path.is_empty() && !path.ends_with('\\') {
+                path.push('\\');
+            }
+            path.extend(char::decode_utf16(units).map(|c| c.unwrap_or('?')));
+        }
+        rest = &rest[len..];
+    }
+    path
+}
+
+/// Write `text` to `\chasm-payload.log` on the volume the payload was
+/// loaded from; nothing if that volume can't be written.
+///
+/// The volume is opened as Linux's EFI stub and GRUB open theirs, not
+/// exclusively: Chasm holds its own volume open exclusively while it runs.
+#[allow(unsafe_code)]
+fn write_log(text: &str) {
+    use uefi::proto::media::file::{File, FileAttribute, FileMode};
+    use uefi::proto::media::fs::SimpleFileSystem;
+    let Some(device) = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
+        .ok()
+        .and_then(|image| image.device())
+    else {
+        return;
+    };
+    // SAFETY: GetProtocol doesn't stop the owner from closing the protocol,
+    // but nothing does while the payload runs, and it ends in a reset.
+    let Ok(mut fs) = (unsafe {
+        boot::open_protocol::<SimpleFileSystem>(
+            boot::OpenProtocolParams {
+                handle: device,
+                agent: boot::image_handle(),
+                controller: None,
+            },
+            boot::OpenProtocolAttributes::GetProtocol,
+        )
+    }) else {
+        return;
+    };
+    let Ok(mut root) = fs.open_volume() else {
+        return;
+    };
+    let Ok(file) = root.open(
+        cstr16!("\\chasm-payload.log"),
+        FileMode::CreateReadWrite,
+        FileAttribute::empty(),
+    ) else {
+        return;
+    };
+    if let Some(mut file) = file.into_regular_file() {
+        let _ = file.write(text.as_bytes());
+        let _ = file.flush();
+    }
+}
 
 /// A string variable under systemd's Boot Loader Interface vendor GUID.
 fn loader_variable(name: &uefi::CStr16) -> Option<alloc::string::String> {

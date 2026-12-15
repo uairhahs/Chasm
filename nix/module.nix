@@ -5,6 +5,12 @@
 # (loader/entries/nixos-generation-N.conf, kernels and initrds in
 # EFI/nixos), which Chasm shows as one "NixOS" entry with older
 # generations in its submenu.
+#
+# On a machine with only a legacy BIOS (boot.loader.chasm.bios), Chasm's
+# boot code is laid out as GRUB's (nix/bios.nix): stage 1 in the MBR,
+# stage 2 (OpenDuet's UEFI environment) in the BIOS boot partition or the
+# gap before the first partition, and Chasm in EFI/OC as OpenCore.efi, the
+# one file OpenDuet starts.
 self:
 {
   config,
@@ -25,6 +31,14 @@ let
       config = configText;
       defaultCurrent = cfg.defaultSelection == null;
       extraFiles = lib.mapAttrs (_: file: "${file}") cfg.extraFiles;
+      bios =
+        if cfg.bios.enable then
+          {
+            inherit (cfg.bios) device;
+            files = "${cfg.bios.package}";
+          }
+        else
+          null;
     }
   );
 
@@ -71,8 +85,8 @@ in
 
     installAsRemovable = lib.mkOption {
       type = lib.types.bool;
-      default = !efi.canTouchEfiVariables;
-      defaultText = lib.literalExpression "!config.boot.loader.efi.canTouchEfiVariables";
+      default = !efi.canTouchEfiVariables && !cfg.bios.enable;
+      defaultText = lib.literalExpression "!config.boot.loader.efi.canTouchEfiVariables && !config.boot.loader.chasm.bios.enable";
       description = ''
         Also install Chasm as the removable-media fallback,
         EFI/BOOT/BOOTX64.EFI, which firmware starts without a boot entry.
@@ -114,6 +128,29 @@ in
       '';
     };
 
+    bios = {
+      enable = lib.mkEnableOption ''
+        booting on a machine with only a legacy BIOS (a VPS, an old PC),
+        as GRUB does there. Chasm's stage 1 replaces the boot code in
+        `device`'s MBR (its first 440 bytes; the partition table stays).
+        Stage 2, OpenDuet's UEFI environment, goes in the disk's BIOS boot
+        partition (GPT) or the gap before its first partition (MBR), where
+        GRUB keeps its core.img. OpenDuet reads the ESP (FAT12, 16 or 32)
+        and starts Chasm, which moves to EFI/OC/OpenCore.efi
+      '';
+      device = lib.mkOption {
+        type = lib.types.str;
+        example = "/dev/vda";
+        description = "The disk the BIOS boots from, whose MBR boot code Chasm's stage 1 replaces.";
+      };
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.bios;
+        defaultText = lib.literalExpression "chasm.packages.\${system}.bios";
+        description = "Chasm's BIOS boot code: stage1.bin and stage2.bin (nix/bios.nix).";
+      };
+    };
+
     extraConfig = lib.mkOption {
       type = lib.types.lines;
       default = "";
@@ -130,6 +167,10 @@ in
       {
         assertion = pkgs.stdenv.hostPlatform.isx86_64;
         message = "boot.loader.chasm: Chasm is built for x86_64 UEFI only.";
+      }
+      {
+        assertion = cfg.bios.enable -> !efi.canTouchEfiVariables;
+        message = "boot.loader.chasm.bios: a BIOS machine has no EFI variables to touch.";
       }
     ];
     boot.loader.external = {

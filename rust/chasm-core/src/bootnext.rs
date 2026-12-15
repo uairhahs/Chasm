@@ -92,19 +92,32 @@ impl LoadOption {
     /// The file the entry starts: its file-path nodes joined.
     #[must_use]
     pub fn file_path(&self) -> Option<String> {
-        let mut path = String::new();
-        for (_, _, data) in nodes(&self.device_path).filter(|(k, s, _)| *k == 4 && *s == 4) {
-            let units: Vec<u16> = data
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes(*c))
-                .take_while(|&u| u != 0)
-                .collect();
-            path.push_str(&String::from_utf16(&units).ok()?);
-        }
-        (!path.is_empty()).then_some(path)
+        file_path_text(&self.device_path)
     }
+}
+
+/// The file a device path names: its file-path nodes (media, subtype 4)
+/// joined with `\`, read from the bytes rather than through the firmware's
+/// `DevicePathToText`, which OpenDuet (BIOS machines) doesn't provide.
+/// `None` when there is no file-path node.
+#[must_use]
+pub fn file_path_text(device_path: &[u8]) -> Option<String> {
+    let mut path = String::new();
+    for (_, _, data) in nodes(device_path).filter(|(k, s, _)| *k == 4 && *s == 4) {
+        let units: Vec<u16> = data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .take_while(|&u| u != 0)
+            .collect();
+        let part = String::from_utf16(&units).ok()?;
+        if !path.is_empty() && !path.ends_with('\\') && !part.starts_with('\\') {
+            path.push('\\');
+        }
+        path.push_str(&part);
+    }
+    (!path.is_empty()).then_some(path)
 }
 
 /// Device path nodes as (type, subtype, data), up to the end node.

@@ -1,1 +1,1 @@
-doc-valid-idents = ["RefindPlus", "rEFInd", "HiDPI", ".."]
+doc-valid-idents = ["RefindPlus", "rEFInd", "HiDPI", "OpenDuet", "SeaBIOS", ".."]
