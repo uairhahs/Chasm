@@ -29,6 +29,13 @@ fn main() -> Status {
         "chasm-payload options: [{}]",
         options.as_deref().unwrap_or("")
     );
+    // What the boot manager reported through systemd's Boot Loader
+    // Interface, as an OS would read it.
+    for name in [cstr16!("LoaderEntrySelected"), cstr16!("LoaderInfo")] {
+        if let Some(value) = loader_variable(name) {
+            println!("chasm-payload {name}: {value}");
+        }
+    }
     if let Some(pcrs) = read_pcrs() {
         println!("chasm-payload pcrs: {pcrs}");
         print_event_log();
@@ -42,6 +49,20 @@ fn main() -> Status {
 }
 
 extern crate alloc;
+
+/// A string variable under systemd's Boot Loader Interface vendor GUID.
+fn loader_variable(name: &uefi::CStr16) -> Option<alloc::string::String> {
+    let vendor = runtime::VariableVendor(uefi::guid!("4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"));
+    let (data, _) = runtime::get_variable_boxed(name, &vendor).ok()?;
+    let units: alloc::vec::Vec<u16> = data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .take_while(|&u| u != 0)
+        .collect();
+    alloc::string::String::from_utf16(&units).ok()
+}
 
 /// One line per TPM event log entry for PCRs 0-7: PCR, event type, and the
 /// event data (hex, first 48 bytes), so tests can say which event differs.

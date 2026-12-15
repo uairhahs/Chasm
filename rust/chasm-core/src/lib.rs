@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+pub mod bli;
 pub mod bls;
 pub mod bootnext;
 pub mod config;

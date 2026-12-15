@@ -269,12 +269,22 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       key, machine ID and title shown as one entry, older versions (NixOS
       generations) in its submenu
 - [ ] Boot counting (`+N-M` file name suffixes)
-- [ ] `\loader\loader.conf` `default` and `timeout`
-- [ ] systemd's Boot Loader Interface: write `LoaderInfo`,
+- [x] `\loader\loader.conf` `default` (an ID or glob) and `timeout`, on
+      Chasm's own volume; the OS's variables override it. `@saved`,
+      `@current` and `@default` are ignored
+- [x] systemd's Boot Loader Interface (`chasm-core/src/bli.rs`): writes
+      `LoaderInfo`, `LoaderFirmwareInfo`, `LoaderFirmwareType`,
       `LoaderDevicePartUUID`, `LoaderEntries`, `LoaderEntrySelected`,
-      `LoaderTimeInitUSec`/`ExecUSec`, `LoaderFeatures`; read and clear
-      `LoaderEntryOneShot`, read `LoaderEntryDefault` and
-      `LoaderConfigTimeout(OneShot)`
+      `LoaderFeatures` (timeout, one-shot timeout, default, one-shot
+      entry); reads and clears `LoaderEntryOneShot` (started without the
+      menu; a held key still shows it), reads `LoaderEntryDefault`
+      (globs allowed) and `LoaderConfigTimeout(OneShot)`. IDs: a BLS
+      entry's file name, `auto-windows`, `auto-efi-shell`,
+      `auto-reboot-to-firmware-setup`, `auto-reboot`, `auto-poweroff`.
+      An older generation named as the default is swapped onto its
+      entry, so the submenu still lists every generation
+- [ ] `LoaderTimeInitUSec`/`LoaderTimeExecUSec` (`systemd-analyze` boot
+      loader time), `LoaderEntryRebootReason`, `LoaderSystemToken`
 - [x] A NixOS module in a flake in this repo (`boot.loader.chasm`, using
       NixOS's `boot.loader.external`, `nix/`): installs Chasm and its
       config (and a theme) and writes an entry per generation and
@@ -282,5 +292,13 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       old generations left; registers a "Chasm" firmware entry
 - [ ] Signing Chasm (and the kernels) for Secure Boot from the module
 - [x] VM test (`nix flake check`): a NixOS system built with the module
-      boots through Chasm, which starts the newest generation
-- [ ] VM test: the previous generation boots from the submenu
+      boots through Chasm, which starts the newest generation; `bootctl`
+      reports Chasm, its entries and the current one; `bootctl
+      set-oneshot` boots a specialisation once, then the current
+      generation again (the module writes it to `loader.conf`)
+- [x] VM test (harness): an older generation started as a one-shot or
+      default (`vm/tests/loader_interface.rs`)
+- [ ] NixOS VM test with two real generations: rolling back from the
+      submenu
+- [ ] Filesystem snapshots (btrfs/snapper) as submenu entries: a Chasm
+      extension still to design

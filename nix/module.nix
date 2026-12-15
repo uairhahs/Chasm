@@ -23,13 +23,14 @@ let
       inherit (cfg) installAsRemovable configurationLimit;
       theme = if cfg.theme == null then null else "${cfg.theme}";
       config = configText;
+      defaultCurrent = cfg.defaultSelection == null;
     }
   );
 
   timeout = config.boot.loader.timeout;
   configText = lib.concatLines (
     lib.optional (timeout != null) "timeout ${toString timeout}"
-    ++ [ "default_selection \"${cfg.defaultSelection}\"" ]
+    ++ lib.optional (cfg.defaultSelection != null) "default_selection \"${cfg.defaultSelection}\""
     ++ lib.optional (cfg.theme != null) "include themes/nixos/theme.conf"
     ++ [ cfg.extraConfig ]
   );
@@ -78,11 +79,14 @@ in
     };
 
     defaultSelection = lib.mkOption {
-      type = lib.types.str;
-      default = "NixOS";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "+";
       description = ''
         Chasm's default_selection: the entry whose title contains this
-        text is selected first. "+" selects the last entry booted.
+        text is selected first; "+" selects the last entry booted. null
+        selects the current generation (written to loader/loader.conf, as
+        systemd-boot does). `bootctl set-default` overrides either.
       '';
     };
 

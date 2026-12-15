@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod disks;
 mod firmware_boot;
+mod loader_interface;
 mod pci;
 mod scanning;
 mod screen;
@@ -18,6 +19,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
 
+use chasm_core::bli;
 use chasm_core::config::{self, Config, Tool};
 use chasm_core::layout::{Layout, layout};
 use chasm_core::menu::{
@@ -72,13 +74,59 @@ fn run() -> Result<(), String> {
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
     let mut scan_notes = Vec::new();
     config.entries = scanning::entries(&mut fs, &config, &dir, &mut scan_notes);
-    let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
     let tools = find_tools(&mut fs, &config.showtools);
+    // systemd's Boot Loader Interface: say what Chasm offers, then honour
+    // what the OS asked for (bootctl, systemctl reboot --boot-loader-entry=).
+    let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
+    let ids = bli::ids(&config.entries, &shown);
+    let own_partition = firmware_boot::own_volume().and_then(disks::part_guid);
+    loader_interface::publish(&ids, own_partition.as_deref());
+    let mut requests = loader_interface::read_requests();
+    scan_notes.extend(loader_interface::describe(&requests));
+    // systemd-boot's loader.conf (NixOS writes the current generation as
+    // `default`); the OS's variables take precedence over it.
+    if let Some(conf) = read_text(&mut fs, "\\loader\\loader.conf").map(|t| bli::loader_conf(&t)) {
+        scan_notes.push(format!("loader.conf: {conf:?}"));
+        requests.default = requests.default.or(conf.default);
+        requests.timeout = requests.timeout.or(conf.timeout);
+    }
+    if let Some(timeout) = requests.timeout {
+        (config.timeout, config.direct_boot) = timeout.settings();
+    }
+    // An older generation as the default: its entry starts it instead.
+    let requested = requests.default.as_deref().and_then(|d| bli::find(&ids, d));
+    let requested = match requested {
+        Some(Item::Sub(i, s)) => {
+            bli::promote(&mut config.entries[i], s);
+            Some(i)
+        }
+        Some(Item::Entry(i)) => Some(i),
+        _ => None,
+    };
+    let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
     let vars = join(&dir, "vars");
     let previous = previous_entry(&mut fs, &config, &vars);
-    let default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
+    let mut default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
+    if let Some(i) = requested {
+        default = i;
+    }
     let mut startup_notes = startup_notes(&mut fs, &config, &vars);
     startup_notes.append(&mut scan_notes);
+
+    // A one-shot entry starts without the menu (a held key still shows it).
+    if let Some(item) = requests.oneshot.as_deref().and_then(|o| bli::find(&ids, o)) {
+        let direct = Direct {
+            fs: &mut fs,
+            dir: &dir,
+            vars: &vars,
+            config: &config,
+            tools: &tools,
+            titles: &titles,
+        };
+        if direct.try_start(item, &mut startup_notes) {
+            return Ok(());
+        }
+    }
 
     if config.direct_boot {
         let direct = Direct {
@@ -1187,6 +1235,8 @@ fn start(
     ready: &mut dyn FnMut(),
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
+    let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
+    loader_interface::selected(&bli::ids(&config.entries, &shown), item);
     let mut options = None;
     let path = match item {
         Item::Entry(_) | Item::Sub(..) => {

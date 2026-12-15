@@ -138,12 +138,19 @@ On every switch the module copies Chasm to `EFI/chasm/` on the ESP, writes
 its `config.conf`, and writes a Boot Loader Specification entry for each
 generation and specialisation (`loader/entries/nixos-generation-N.conf`,
 kernels and initrds in `EFI/nixos/`). Chasm shows them as one "NixOS" entry
-with older generations in its submenu. Options: `configurationLimit`,
-`installAsRemovable`, `defaultSelection`, `theme`, `extraConfig`.
+with older generations in its submenu, and writes `loader/loader.conf`
+naming the current generation as the default. Options:
+`configurationLimit`, `installAsRemovable`, `defaultSelection`, `theme`,
+`extraConfig`.
 
-Not yet: Secure Boot signing, `bootctl` and
-`systemctl reboot --boot-loader-entry=` (systemd's Boot Loader Interface),
-initrd secrets (`boot.initrd.secrets`).
+Chasm speaks systemd's Boot Loader Interface, so the usual tools work
+with it: `bootctl status` and `bootctl list` show Chasm and its entries,
+`bootctl set-default` and `bootctl set-oneshot` pick what starts next,
+and so does `systemctl reboot --boot-loader-entry=`. An older generation
+chosen that way starts from the NixOS entry itself.
+
+Not yet: Secure Boot signing, initrd secrets (`boot.initrd.secrets`),
+boot counting.
 
 `nix flake check` runs a NixOS VM test that boots a machine built with the
 module through Chasm.

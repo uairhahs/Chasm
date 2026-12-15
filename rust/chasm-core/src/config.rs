@@ -380,6 +380,10 @@ pub struct MenuEntry {
     /// Theme icon names to try, best first, when `icon` is unset (scanned
     /// loaders; e.g. `os_win11`).
     pub icon_names: Vec<String>,
+    /// The Boot Loader Interface ID (a BLS entry's file name).
+    pub id: Option<String>,
+    /// What tells it apart from its submenu entries (a BLS entry's version).
+    pub version: Option<String>,
 }
 
 /// One `submenuentry "Title" { ... }` inside a `menuentry`. Unset fields
@@ -387,6 +391,8 @@ pub struct MenuEntry {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SubEntry {
     pub title: String,
+    /// The Boot Loader Interface ID (a BLS entry's file name).
+    pub id: Option<String>,
     pub loader: Option<String>,
     pub initrd: Option<String>,
     /// Replaces the entry's options.

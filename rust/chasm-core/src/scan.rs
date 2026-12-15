@@ -97,6 +97,11 @@ pub struct Found {
     /// Submenu entries (Linux kernels: `refind_linux.conf` lines and
     /// folded older kernels).
     pub submenus: Vec<SubEntry>,
+    /// Boot Loader Interface ID (BLS entries: the file name).
+    pub id: Option<String>,
+    /// A BLS entry's version, its title in a submenu once another
+    /// generation is promoted over it.
+    pub version: Option<String>,
 }
 
 const FALLBACK_DIR: &str = "EFI\\BOOT";
@@ -523,6 +528,8 @@ impl Scanner<'_> {
             icons,
             options,
             submenus,
+            id: None,
+            version: None,
         });
     }
 }

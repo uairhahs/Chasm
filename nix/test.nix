@@ -18,6 +18,7 @@ self:
       boot.loader.timeout = 1;
       environment.systemPackages = [ pkgs.efibootmgr ];
       environment.etc."machine-id".text = "1234567890abcdef1234567890abcdef\n";
+      specialisation.other.configuration.environment.etc."chasm-specialisation".text = "other\n";
     };
 
   testScript = ''
@@ -38,5 +39,24 @@ self:
         cmdline = machine.succeed("cat /proc/cmdline")
         assert "init=/nix/store/" in cmdline, cmdline
         assert "initrd=\\EFI\\nixos\\" in cmdline, cmdline
+
+    with subtest("bootctl sees Chasm, its entries and the one it started"):
+        status = machine.succeed("bootctl status 2>&1")
+        assert "Chasm" in status, status
+        entries = machine.succeed("bootctl list --json=short 2>&1")
+        assert "nixos-generation-1.conf" in entries, entries
+        assert "nixos-generation-1-specialisation-other.conf" in entries, entries
+        machine.succeed("bootctl status 2>&1 | grep -q 'nixos-generation-1.conf'")
+
+    with subtest("bootctl set-oneshot starts the specialisation once"):
+        machine.succeed("bootctl set-oneshot nixos-generation-1-specialisation-other.conf")
+        machine.shutdown()
+        machine.start()
+        machine.wait_for_unit("multi-user.target")
+        machine.succeed("test -e /etc/chasm-specialisation")
+        machine.shutdown()
+        machine.start()
+        machine.wait_for_unit("multi-user.target")
+        machine.fail("test -e /etc/chasm-specialisation")
   '';
 }

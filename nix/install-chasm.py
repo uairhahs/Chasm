@@ -153,6 +153,18 @@ def main() -> None:
         if f.name not in kept_files:
             f.unlink()
 
+    # The current generation as systemd-boot's loader.conf names it, so
+    # Chasm selects it (not a specialisation, which sorts first).
+    current = re.fullmatch(r"system-(\d+)-link", os.readlink(PROFILES / "system"))
+    if current and settings["defaultCurrent"]:
+        atomic_write(
+            esp / "loader" / "loader.conf",
+            f"default nixos-generation-{current.group(1)}.conf\n".encode(),
+        )
+    elif not settings["defaultCurrent"]:
+        # default_selection decides; a loader.conf default would override it.
+        (esp / "loader" / "loader.conf").unlink(missing_ok=True)
+
     if settings["canTouchEfiVariables"]:
         register(esp, "Chasm", "\\EFI\\chasm\\chasm_x64.efi")
 

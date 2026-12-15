@@ -235,6 +235,8 @@ pub fn entries(
                     icon_names: f.icons,
                     options: f.options,
                     submenus: f.submenus,
+                    id: f.id,
+                    version: f.version,
                     ..MenuEntry::default()
                 });
             }

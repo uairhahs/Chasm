@@ -876,15 +876,40 @@ pub fn preset_vars(scratch: &Scratch, variables: &[(&str, Vec<u8>)]) {
 /// # Panics
 /// If virt-fw-vars fails.
 pub fn preset_vars_with(scratch: &Scratch, secure_boot: bool, variables: &[(&str, Vec<u8>)]) {
+    let vars: Vec<(&str, &str, Vec<u8>)> = variables
+        .iter()
+        .map(|(n, d)| (GLOBAL, *n, d.clone()))
+        .collect();
+    preset_guid_vars(scratch, secure_boot, &vars);
+}
+
+/// systemd's Boot Loader Interface vendor GUID (`Loader*` variables).
+pub const LOADER: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
+
+/// A string as a `Loader*` variable holds it: UTF-16LE, NUL-terminated.
+#[must_use]
+pub fn utf16(s: &str) -> Vec<u8> {
+    s.encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// [`preset_vars_with`] for variables under any vendor GUID: `(guid, name,
+/// data)`.
+///
+/// # Panics
+/// If virt-fw-vars fails.
+pub fn preset_guid_vars(scratch: &Scratch, secure_boot: bool, variables: &[(&str, &str, Vec<u8>)]) {
     use std::fmt::Write as _;
     let entries: Vec<String> = variables
         .iter()
-        .map(|(name, data)| {
+        .map(|(guid, name, data)| {
             let hex = data.iter().fold(String::new(), |mut s, b| {
                 let _ = write!(s, "{b:02x}");
                 s
             });
-            format!(r#"{{"name":"{name}","guid":"{GLOBAL}","attr":7,"data":"{hex}"}}"#)
+            format!(r#"{{"name":"{name}","guid":"{guid}","attr":7,"data":"{hex}"}}"#)
         })
         .collect();
     let json = scratch.path().join("preset.json");

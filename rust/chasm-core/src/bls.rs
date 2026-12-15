@@ -205,6 +205,7 @@ pub fn found(files: &mut dyn Files) -> (Vec<Found>, Vec<String>) {
         if let Some(i) = keys.iter().position(|k| *k == key) {
             out[i].submenus.push(SubEntry {
                 title: e.version.clone().unwrap_or_else(|| e.id.clone()),
+                id: Some(format!("{}.conf", e.id)),
                 loader: Some(loader),
                 options,
                 ..SubEntry::default()
@@ -230,6 +231,8 @@ pub fn found(files: &mut dyn Files) -> (Vec<Found>, Vec<String>) {
             icons,
             options,
             submenus: Vec::new(),
+            id: Some(format!("{}.conf", e.id)),
+            version: Some(e.version.clone().unwrap_or_else(|| e.id.clone())),
         });
     }
     (out, claimed)

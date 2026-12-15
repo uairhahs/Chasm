@@ -526,3 +526,24 @@ mod bls {
         assert_eq!(found[0].loader, "\\vmlinuz-linux");
     }
 }
+
+mod bls_ids {
+    use super::*;
+
+    #[test]
+    fn entries_and_older_generations_carry_their_file_names_as_ids() {
+        let entry = |g: u32| {
+            format!("title NixOS\nversion Generation {g}\nlinux /k{g}.efi\nsort-key nixos\n")
+                .into_bytes()
+        };
+        let mut t = Tree::default()
+            .add("loader\\entries\\nixos-generation-1.conf", entry(1), 0)
+            .add("loader\\entries\\nixos-generation-2.conf", entry(2), 0);
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(found[0].id.as_deref(), Some("nixos-generation-2.conf"));
+        assert_eq!(
+            found[0].submenus[0].id.as_deref(),
+            Some("nixos-generation-1.conf")
+        );
+    }
+}
