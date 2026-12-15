@@ -324,3 +324,62 @@ fn the_wordmark_is_256_px_high() {
     assert_eq!(mark.height(), 256);
     assert!(mark.width() > mark.height() * 4, "a wide lockup");
 }
+
+/// A monospace strip like a large theme font (Space Mono at 56 px: cells
+/// 34 wide), every glyph a solid block so the ink shows each cell.
+fn block_font(cell: u32, height: u32) -> Theme {
+    Theme {
+        screen_rgb: BG,
+        font: Some(Image::solid(
+            cell * FONT_CELLS,
+            height,
+            [255, 255, 255, 255],
+        )),
+        font_advances: None,
+        ..Theme::default()
+    }
+}
+
+fn inked_cols(fb: &Image) -> Vec<u32> {
+    (0..fb.width())
+        .filter(|&x| (0..fb.height()).any(|y| fb.pixel(x, y)[..3] != BG))
+        .collect()
+}
+
+#[test]
+fn about_text_too_wide_for_the_screen_is_drawn_smaller_to_fit() {
+    let (w, h) = (1920, 1200);
+    let lines = [
+        "Chasm 0.2.0",
+        "Based on RefindPlus by Dayo Akanji, rEFInd by Roderick W. Smith",
+    ];
+    let about = About {
+        emblem: None,
+        lines: &lines,
+        hint: builtin::ABOUT_HINT,
+    };
+    let mut fb = Image::solid(w, h, [0, 0, 0, 255]);
+    render_about(&mut fb, &block_font(34, 56), &about);
+    let cols = inked_cols(&fb);
+    let (first, last) = (cols[0], *cols.last().unwrap());
+    // 64 cells of 34 px would be 2176 px; it now fits with a margin.
+    assert!(first >= w / 40 && last <= w - w / 40, "{first}..{last}");
+    assert!(u32::midpoint(first, last).abs_diff(w / 2) <= 2, "centred");
+    let rows = inked_rows(&fb);
+    assert!(*rows.last().unwrap() < h, "on screen");
+}
+
+#[test]
+fn about_text_that_fits_keeps_the_font_s_size() {
+    let about = About {
+        emblem: None,
+        lines: &["Chasm"],
+        hint: "",
+    };
+    let mut fb = Image::solid(1920, 1200, [0, 0, 0, 255]);
+    render_about(&mut fb, &block_font(34, 56), &about);
+    let cols = inked_cols(&fb);
+    assert_eq!(cols.last().unwrap() - cols[0] + 1, 5 * 34);
+    let rows = inked_rows(&fb);
+    assert_eq!(rows.last().unwrap() - rows[0] + 1, 56);
+}

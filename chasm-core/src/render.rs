@@ -333,6 +333,59 @@ impl<'a> Text<'a> {
         text.chars().map(|c| self.advance(c)).sum()
     }
 
+    /// A smaller copy of this font (strip and advances) when `about`'s
+    /// text would not fit a `screen` with a 5% margin on each side, under
+    /// an emblem `emblem` pixels high; `None` when it fits as it is.
+    fn fitted(
+        self,
+        about: &About,
+        screen: (u32, u32),
+        emblem: i32,
+    ) -> Option<(Image, Option<Vec<u32>>)> {
+        const ONE: u64 = 1024;
+        let widest = about
+            .lines
+            .iter()
+            .chain(core::iter::once(&about.hint))
+            .map(|t| u64::from(self.width(t)))
+            .max()
+            .unwrap_or(0);
+        let room_w = u64::from(screen.0) * 9 / 10;
+        // Emblem, the lines with a gap above them, and the hint's two lines.
+        let rows = u64::try_from(about.lines.len()).unwrap_or(0) + 3;
+        let need_h = rows * u64::try_from(line_height(self.strip)).unwrap_or(0);
+        let room_h =
+            (u64::from(screen.1) * 9 / 10).saturating_sub(u64::try_from(emblem).unwrap_or(0));
+        let by_w = if widest > room_w {
+            room_w * ONE / widest
+        } else {
+            ONE
+        };
+        let by_h = if need_h > room_h {
+            room_h * ONE / need_h.max(1)
+        } else {
+            ONE
+        };
+        let k = by_w.min(by_h);
+        if k >= ONE {
+            return None;
+        }
+        let scale = |n: u32| {
+            u32::try_from((u64::from(n) * k).div_ceil(ONE))
+                .unwrap_or(n)
+                .max(1)
+        };
+        let strip = self
+            .strip
+            .scaled(scale(self.cell()) * FONT_CELLS, scale(self.strip.height));
+        let advances = self.advances.map(|a| {
+            a.iter()
+                .map(|&n| u32::try_from(u64::from(n) * k / ONE).unwrap_or(n))
+                .collect()
+        });
+        Some((strip, advances))
+    }
+
     /// Width of `text` in whole cells, for layouts that count characters.
     fn cells(self, text: &str) -> usize {
         usize::try_from(self.width(text).div_ceil(self.cell().max(1))).unwrap_or(0)
@@ -524,10 +577,17 @@ pub struct About<'a> {
 pub fn render_about(fb: &mut Image, theme: &Theme, about: &About) {
     let clip = fb.bounds();
     background(fb, theme, clip);
-    let font = Text::of(theme);
-    let line = font.map_or(0, |f| line_height(f.strip));
     let size = about.emblem.map_or(0, |e| to_i32(e.height));
     let lines = i32::try_from(about.lines.len()).unwrap_or(0);
+    let fitted = Text::of(theme).and_then(|f| f.fitted(about, (fb.width, fb.height), size));
+    let font = match &fitted {
+        Some((strip, advances)) => Some(Text {
+            strip,
+            advances: advances.as_deref(),
+        }),
+        None => Text::of(theme),
+    };
+    let line = font.map_or(0, |f| line_height(f.strip));
     let top = (to_i32(fb.height) - (size + line * (lines + 1))) / 2;
     let centre = to_i32(fb.width) / 2;
     if let Some(emblem) = about.emblem {
