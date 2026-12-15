@@ -536,3 +536,43 @@ mod startup_click {
         assert_eq!(m.selected(), Item::Entry(1));
     }
 }
+
+/// On the laptop a small movement (4-12 px) arrived about 0.6 s after the
+/// menu appeared with nobody touching the mouse, and the pointer popped up
+/// over the icons. A hidden pointer wakes only after moving a deliberate
+/// distance; then it is where all the movement put it.
+#[test]
+fn a_small_drift_does_not_wake_a_hidden_pointer() {
+    let mut m = menu(3).waking_after(40);
+    assert_eq!(m.handle(report(-4, 4, false)), Outcome::Wait);
+    assert_eq!(m.handle(report(-12, -8, false)), Outcome::Wait);
+    assert!(!m.pointer_visible());
+    assert_eq!(m.countdown(), Some(3), "the countdown keeps running");
+    assert_eq!(m.selected(), Item::Entry(0));
+}
+
+#[test]
+fn a_deliberate_move_wakes_the_pointer_where_the_movement_put_it() {
+    let mut m = menu(3).waking_after(40);
+    m.handle(report(-12, -8, false));
+    assert_eq!(m.handle(report(30, 0, false)), Outcome::Redraw);
+    assert!(m.pointer_visible());
+    assert_eq!(m.pointer(), (500 - 12 + 30, 300 - 8));
+    assert_eq!(m.countdown(), None);
+}
+
+#[test]
+fn a_click_always_wakes_the_pointer() {
+    let mut m = menu(3).waking_after(40);
+    m.handle(report(0, 0, true));
+    assert!(m.pointer_visible());
+    assert_eq!(m.countdown(), None);
+}
+
+#[test]
+fn once_awake_every_movement_counts() {
+    let mut m = menu(3).waking_after(40);
+    m.handle(report(50, 0, false));
+    assert_eq!(m.handle(report(1, 0, false)), Outcome::Redraw);
+    assert_eq!(m.pointer(), (551, 300));
+}

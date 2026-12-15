@@ -119,6 +119,10 @@ pub struct Menu {
     pointer_used: bool,
     /// Milliseconds left during which pointer input is ignored.
     settle_ms: u32,
+    /// Distance (|dx| + |dy|, pixels) a hidden pointer must move to wake.
+    wake_distance: i32,
+    /// Distance moved while hidden.
+    drifted: i32,
     /// Number of `submenuentry` blocks per entry.
     submenus: Vec<usize>,
     /// Keys that start an item straight away.
@@ -163,11 +167,23 @@ impl Menu {
             cursor: (screen.0 / 2, screen.1 / 2),
             pointer_used: false,
             settle_ms: 0,
+            wake_distance: 0,
+            drifted: 0,
             submenus: Vec::new(),
             shortcuts: Vec::new(),
             open: None,
             sub_rows: Vec::new(),
         }
+    }
+
+    /// Keep a hidden pointer hidden until it has moved `px` (|dx| + |dy|)
+    /// in total: some mice report a small movement nobody made (the
+    /// laptop's did, about 0.6 s after the menu appeared). A click always
+    /// wakes it.
+    #[must_use]
+    pub fn waking_after(mut self, px: i32) -> Self {
+        self.wake_distance = px;
+        self
     }
 
     /// How many `submenuentry` blocks each entry has, by entry index.
@@ -453,6 +469,20 @@ impl Menu {
                     self.cursor.0.saturating_add(report.dx),
                     self.cursor.1.saturating_add(report.dy),
                 );
+                if !self.pointer_used && !report.left && !self.left_held {
+                    self.drifted = self
+                        .drifted
+                        .saturating_add(report.dx.saturating_abs())
+                        .saturating_add(report.dy.saturating_abs());
+                    if self.drifted < self.wake_distance {
+                        // Hidden and still: remember where it went.
+                        self.cursor = (
+                            to.0.clamp(0, self.screen.0 - 1),
+                            to.1.clamp(0, self.screen.1 - 1),
+                        );
+                        return Outcome::Wait;
+                    }
+                }
                 self.pointer_to(to, report.left)
             }
             Event::Touch { x, y, down } => {

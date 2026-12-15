@@ -413,6 +413,7 @@ fn new_menu(
         screen,
     )
     .settling(SETTLE_MS)
+    .waking_after((screen.0 / 80).max(32))
     .with_submenus(config.entries.iter().map(|e| e.submenus.len()).collect())
     .with_shortcuts(menu::shortcuts(config.entries.len(), tools))
 }
@@ -770,11 +771,7 @@ fn set_boot_next(
         return false;
     };
     let named = (!boot.volume.is_empty())
-        .then(|| {
-            let disks = disks::list();
-            let infos: Vec<_> = disks.iter().map(|d| d.volume.clone()).collect();
-            volumes::pick_volume(&boot.volume, &infos).map(|d| disks[d].handle)
-        })
+        .then(|| find_volume(&boot.volume))
         .flatten();
     // As when starting directly: the named volume first, then chasm's own
     // (RefindPlus falls back to its own volume when the named one lacks
@@ -956,9 +953,36 @@ fn connect_all() {
 }
 
 /// Start every driver in `dir`, then connect drivers to controllers.
+///
+/// Only storage is connected: connecting every controller, as RefindPlus
+/// does, also restarts display drivers, and on the laptop (two graphics
+/// outputs) that wiped the screen as the menu appeared. Disks the firmware
+/// never connected are found by [`find_volume`] when an entry needs them.
 fn load_drivers(fs: &mut FileSystem, dir: &str) {
     start_drivers(fs, dir);
-    connect_all();
+    connect_storage();
+}
+
+/// Connect drivers (file system drivers included) to every block device.
+fn connect_storage() {
+    for handle in boot::find_handles::<uefi::proto::media::block::BlockIO>().unwrap_or_default() {
+        let _ = boot::connect_controller(handle, &[], None, true);
+    }
+}
+
+/// The volume `spec` names (label, partition name or GUID). A firmware on a
+/// fast start-up path may not have connected every disk; if nothing
+/// matches, connect everything (as RefindPlus always does) and look again.
+fn find_volume(spec: &[String]) -> Option<Handle> {
+    let pick = || {
+        let disks = disks::list();
+        let infos: Vec<_> = disks.iter().map(|d| d.volume.clone()).collect();
+        volumes::pick_volume(spec, &infos).map(|d| disks[d].handle)
+    };
+    pick().or_else(|| {
+        connect_all();
+        pick()
+    })
 }
 
 fn start_drivers(fs: &mut FileSystem, dir: &str) {
@@ -1022,12 +1046,10 @@ fn start(
             };
             let loader = boot.loader.ok_or("entry has no loader")?;
             if !boot.volume.is_empty() {
-                let disks = disks::list();
-                let infos: Vec<_> = disks.iter().map(|d| d.volume.clone()).collect();
                 // RefindPlus uses its own volume when the named one does not
                 // match; chasm also does when the loader is not there.
-                match volumes::pick_volume(&boot.volume, &infos) {
-                    Some(d) => match load_from(disks[d].handle, &loader) {
+                match find_volume(&boot.volume) {
+                    Some(handle) => match load_from(handle, &loader) {
                         Ok(image) => {
                             ready();
                             return start_with(image, boot.options.as_deref())

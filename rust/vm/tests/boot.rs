@@ -84,9 +84,14 @@ fn moving_the_mouse_stops_the_countdown() {
         "{}",
         vm.serial()
     );
-    // Pointer input in the menu's first 300 ms is ignored (settling).
+    // Pointer input in the menu's first 300 ms is ignored (settling), and a
+    // hidden pointer wakes only after a deliberate distance: move like a
+    // person, several reports in a row.
     std::thread::sleep(Duration::from_millis(500));
-    vm.input(&[r#"{"type":"rel","data":{"axis":"x","value":40}}"#]);
+    for _ in 0..8 {
+        vm.input(&[r#"{"type":"rel","data":{"axis":"x","value":40}}"#]);
+        std::thread::sleep(Duration::from_millis(30));
+    }
     assert_eq!(
         vm.wait_for(STARTED, Duration::from_secs(6)),
         None,
