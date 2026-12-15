@@ -224,3 +224,25 @@ fn the_log_says_what_stopped_the_countdown() {
         "{log}"
     );
 }
+
+#[test]
+fn the_log_lists_config_settings_that_had_no_effect() {
+    let scratch = Scratch::new("diag-config");
+    let config = format!("csr_values 10,77\nscan_delay 1\nfrobnicate\n{TWO_ENTRIES}");
+    let mut vm = Vm::boot(&scratch, &esp(&config), Options::default());
+    assert!(
+        vm.wait_for(STARTED, Duration::from_secs(60)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    for line in [
+        "note: config: csr_values has no effect on a UEFI PC (Mac or legacy BIOS only)",
+        "note: config: scan_delay is not supported by chasm yet",
+        "note: config: frobnicate is not a RefindPlus setting",
+    ] {
+        assert!(log.lines().any(|l| l == line), "{line}\n{log}");
+    }
+}

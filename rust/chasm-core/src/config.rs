@@ -1,5 +1,6 @@
 //! `config.conf` parsing.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -48,6 +49,95 @@ pub struct Config {
     pub decline_help_text: bool,
     /// Keep chasm's variables in NVRAM instead of files under `EFI/refind/vars`.
     pub use_nvram: bool,
+    /// Tokens that had no effect, each once, lower-cased, in file order.
+    pub ignored: Vec<(String, Ignored)>,
+}
+
+/// Why a config token had no effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ignored {
+    /// RefindPlus reads it; chasm doesn't yet (`rust/PARITY.md`).
+    NotYet,
+    /// Mac-only or legacy-BIOS: accepted, does nothing on a UEFI PC.
+    NoEffect,
+    /// Not a RefindPlus token.
+    Unknown,
+}
+
+impl Ignored {
+    /// Classify a token chasm doesn't apply.
+    #[must_use]
+    pub fn of(token: &str) -> Self {
+        match token {
+            // Mac-only
+            "active_csr" | "csr_dynamic" | "csr_normalise" | "normalise_csr" | "csr_values"
+            | "disable_apfs_load" | "decline_apfs_load" | "decline_apfsload"
+            | "disable_apfs_sync" | "decline_apfs_sync" | "decline_apfssync"
+            | "disable_check_amfi" | "disable_amfi" | "disable_check_compat"
+            | "disable_compat_check" | "disable_nvram_paniclog" | "disable_nvram_protect"
+            | "decline_nvram_protect" | "decline_nvramprotect" | "nvram_protect_ex"
+            | "nvram_variable_limit" | "disable_set_applefb" | "disable_provide_fb"
+            | "decline_apple_fb" | "decline_applefb" | "disable_pass_gop_thru"
+            | "pass_uga_through" | "uga_pass_through" | "prefer_uga"
+            | "disable_set_consolegop" | "provide_console_gop" | "disable_reload_gop"
+            | "decline_reload_gop" | "decline_reloadgop" | "disable_rescan_dxe"
+            | "set_boot_args" | "persist_boot_args" | "spoof_osx_version" | "sync_nvram"
+            | "sync_trust" | "supply_uefi" | "enable_and_lock_vmx" | "force_trim"
+            | "trim_force"
+            // Legacy BIOS (CSM)
+            | "uefi_deep_legacy_scan" | "disable_legacy_sync" => Self::NoEffect,
+            // Main file
+            "use_graphics_for" | "scanfor" | "log_level" | "also_scan_dirs"
+            | "also_scan_tool_dirs" | "dont_scan_volumes" | "dont_scan_files"
+            | "dont_scan_dirs" | "dont_scan_tools" | "dont_scan_firmware" | "scan_driver_dirs"
+            | "don't_scan_volumes" | "don't_scan_files" | "don't_scan_dirs"
+            | "don't_scan_tools" | "don't_scan_firmware"
+            | "small_icon_size" | "big_icon_size" | "screensaver" | "textonly" | "textmode"
+            | "scan_all_linux_kernels" | "fold_linux_kernels" | "linux_prefixes"
+            | "transient_boot" | "ignore_previous_boot" | "hidden_icons_ignore"
+            | "ignore_hidden_icons" | "hidden_icons_external" | "external_hidden_icons"
+            | "hidden_icons_prefer" | "prefer_hidden_icons" | "renderer_text"
+            | "text_renderer" | "decline_help_icon" | "decline_help_size" | "follow_symlinks"
+            | "disable_exitlogo_image" | "disable_bootlogo_image" | "disable_bootlogo"
+            | "disable_exitlogo_scale" | "disable_bootlogo_scale" | "disable_exitlogo_clear"
+            | "disable_bootlogo_clear" | "supply_nvme" | "enable_esp_filter"
+            | "disable_esp_filter" | "disable_espfilter" | "scale_ui" | "renderer_direct_gop"
+            | "direct_gop_renderer" | "continue_on_warning" | "decouple_key_f10"
+            | "icon_row_move" | "icon_row_tune" | "scan_delay" | "ransom_drives"
+            | "windows_recovery_files" | "shutdown_after_timeout" | "write_systemd_vars"
+            | "extra_kernel_version_strings" | "badram_tag_list" | "badram_fix_list"
+            | "badram_tag_mode" | "badram_fix_type" | "badram_tag_type" | "badram_tag_wide"
+            | "badram_fix_wide" | "max_snapshots" | "max_tags" | "support_gzipped_loaders"
+            | "unicode_collation" | "mitigate_primed_buffer"
+            // menuentry bodies
+            | "options" | "add_options" | "initrd" | "graphics" | "disabled"
+            | "submenuentry" | "firmware_bootnum" => Self::NotYet,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+impl Config {
+    /// One `chasm.log` line per ignored token.
+    pub fn ignored_lines(&self) -> impl Iterator<Item = String> + '_ {
+        self.ignored.iter().map(|(token, why)| {
+            let why = match why {
+                Ignored::NotYet => "is not supported by chasm yet",
+                Ignored::NoEffect => "has no effect on a UEFI PC (Mac or legacy BIOS only)",
+                Ignored::Unknown => "is not a RefindPlus setting",
+            };
+            format!("config: {token} {why}")
+        })
+    }
+}
+
+/// Record `token` in `ignored` unless it is already there.
+fn note(ignored: &mut Vec<(String, Ignored)>, token: &str) {
+    let token = token.to_ascii_lowercase();
+    if !ignored.iter().any(|(t, _)| *t == token) {
+        let why = Ignored::of(&token);
+        ignored.push((token, why));
+    }
 }
 
 /// How the banner image is sized.
@@ -181,7 +271,9 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
             "enable_touch" => config.enable_touch = boolean(&tokens),
             "resolution" => config.resolution = resolution(&tokens),
             "use_nvram" => config.use_nvram = boolean(&tokens),
-            "decline_help_text" => config.decline_help_text = boolean(&tokens),
+            "decline_help_text" | "decline_text_help" | "decline_texthelp" => {
+                config.decline_help_text = boolean(&tokens);
+            }
             "mouse_size" => {
                 if let Some(n) = number(value.as_deref()).filter(|&n| n >= 16) {
                     config.mouse_size = Some(n);
@@ -227,8 +319,13 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
                     read(config, &text, None);
                 }
             }
-            "menuentry" => config.entries.push(read_stanza(value, &mut lines)),
-            _ => {}
+            // RefindPlus ignores these when malformed.
+            "screen_rgb" | "include" => {}
+            "menuentry" => {
+                let entry = read_stanza(value, &mut lines, &mut config.ignored);
+                config.entries.push(entry);
+            }
+            other => note(&mut config.ignored, other),
         }
     }
 }
@@ -258,12 +355,16 @@ fn list(tokens: &[String]) -> Vec<String> {
 }
 
 /// Read the body of a `menuentry` up to its closing `}`.
-fn read_stanza(title: Option<String>, lines: &mut impl Iterator<Item = Vec<String>>) -> MenuEntry {
+fn read_stanza(
+    title: Option<String>,
+    lines: &mut impl Iterator<Item = Vec<String>>,
+    ignored: &mut Vec<(String, Ignored)>,
+) -> MenuEntry {
     let mut entry = MenuEntry {
         title: title.unwrap_or_default(),
         ..MenuEntry::default()
     };
-    for tokens in lines {
+    while let Some(tokens) = lines.next() {
         if tokens[0] == "}" {
             break;
         }
@@ -277,7 +378,15 @@ fn read_stanza(title: Option<String>, lines: &mut impl Iterator<Item = Vec<Strin
                     .and_then(|v| v.chars().next())
                     .map(|c| c.to_ascii_uppercase());
             }
-            _ => {}
+            "submenuentry" => {
+                note(ignored, "submenuentry");
+                for inner in lines.by_ref() {
+                    if inner[0] == "}" {
+                        break;
+                    }
+                }
+            }
+            other => note(ignored, other),
         }
     }
     entry

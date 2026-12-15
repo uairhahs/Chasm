@@ -114,6 +114,7 @@ fn run() -> Result<(), String> {
         size.1
     );
     let mut keys = KeyLog::default();
+    keys.notes.extend(config.ignored_lines());
     let tool_titles: Vec<&str> = tools.iter().map(|(tool, _)| tool.title()).collect();
     let look = Look {
         titles: &titles,
