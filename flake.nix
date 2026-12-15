@@ -1,5 +1,5 @@
 {
-  description = "Chasm: a personal, AI-assisted boot manager (RefindPlus fork and Rust rewrite)";
+  description = "Chasm: a fast, memory-safe boot manager for UEFI PCs that reads rEFInd and RefindPlus configs and themes";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

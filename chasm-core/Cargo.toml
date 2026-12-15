@@ -1,7 +1,7 @@
 [package]
 name = "chasm-core"
-version = "0.1.0"
-description = "chasm boot manager logic: config, menu, layout. no_std + alloc, host-testable."
+version.workspace = true
+description = "Chasm's logic: config, scanning, menu, layout. no_std + alloc, no unsafe code, host-testable."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

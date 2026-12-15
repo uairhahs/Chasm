@@ -276,5 +276,7 @@ fn the_previous_starts_log_is_kept() {
     };
     let previous = read("chasm.previous.log");
     assert!(previous.contains("note: config: frobnicate"), "{previous}");
-    assert!(read("chasm.log").contains("chasm 0.1.0"));
+    // Every crate shares the workspace version, so this is chasm's too.
+    let version = concat!("chasm ", env!("CARGO_PKG_VERSION"));
+    assert!(read("chasm.log").contains(version));
 }

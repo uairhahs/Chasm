@@ -1,7 +1,7 @@
 [package]
 name = "chasm"
-version = "0.1.0"
-description = "chasm boot manager (UEFI application)."
+version.workspace = true
+description = "Chasm, a fast, memory-safe boot manager for UEFI PCs that reads rEFInd and RefindPlus configs and themes (the UEFI application)."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

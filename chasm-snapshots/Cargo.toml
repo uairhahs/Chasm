@@ -1,6 +1,6 @@
 [package]
 name = "chasm-snapshots"
-version = "0.1.0"
+version.workspace = true
 description = "Keeps the ESP in step with snapper so Chasm can boot btrfs snapshots (SNAPSHOTS.md)."
 edition.workspace = true
 license.workspace = true

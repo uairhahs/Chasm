@@ -30,7 +30,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "chasm";
-  version = (lib.importTOML ../chasm/Cargo.toml).package.version;
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
   inherit src;
   cargoLock.lockFile = ../Cargo.lock;
 

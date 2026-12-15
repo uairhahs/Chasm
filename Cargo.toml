@@ -5,6 +5,7 @@ members = ["chasm-core", "chasm", "chasm-snapshots", "payload", "vm"]
 default-members = ["chasm-core", "chasm-snapshots", "vm"]
 
 [workspace.package]
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/uairhahs/chasm"

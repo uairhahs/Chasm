@@ -1,6 +1,6 @@
 [package]
 name = "chasm-payload"
-version = "0.1.0"
+version.workspace = true
 description = "Test payload: prints its own path on the console and powers off."
 edition.workspace = true
 license.workspace = true
