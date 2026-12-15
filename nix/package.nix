@@ -1,38 +1,38 @@
-# Chasm (Rust) as a UEFI application: share/chasm/chasm_x64.efi.
+# Chasm as a UEFI application: share/chasm/chasm_x64.efi.
 {
   lib,
   rust-bin,
   makeRustPlatform,
 }:
 let
-  # The toolchain in rust/rust-toolchain.toml, with the x86_64-unknown-uefi
+  # The toolchain in rust-toolchain.toml, with the x86_64-unknown-uefi
   # standard library (rust-overlay).
-  toolchain = rust-bin.fromRustupToolchainFile ../rust/rust-toolchain.toml;
+  toolchain = rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
   rustPlatform = makeRustPlatform {
     cargo = toolchain;
     rustc = toolchain;
   };
   src = lib.fileset.toSource {
-    root = ../rust;
+    root = ../.;
     fileset = lib.fileset.unions [
-      ../rust/Cargo.toml
-      ../rust/Cargo.lock
-      ../rust/chasm
-      ../rust/chasm-core/Cargo.toml
-      ../rust/chasm-core/src
-      ../rust/chasm-snapshots/Cargo.toml
-      ../rust/chasm-snapshots/src
-      ../rust/payload
-      ../rust/vm/Cargo.toml
-      ../rust/vm/src
+      ../Cargo.toml
+      ../Cargo.lock
+      ../chasm
+      ../chasm-core/Cargo.toml
+      ../chasm-core/src
+      ../chasm-snapshots/Cargo.toml
+      ../chasm-snapshots/src
+      ../payload
+      ../vm/Cargo.toml
+      ../vm/src
     ];
   };
 in
 rustPlatform.buildRustPackage {
   pname = "chasm";
-  version = (lib.importTOML ../rust/chasm/Cargo.toml).package.version;
+  version = (lib.importTOML ../chasm/Cargo.toml).package.version;
   inherit src;
-  cargoLock.lockFile = ../rust/Cargo.lock;
+  cargoLock.lockFile = ../Cargo.lock;
 
   buildPhase = ''
     runHook preBuild

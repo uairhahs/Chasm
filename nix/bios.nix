@@ -1,4 +1,4 @@
-# Chasm's BIOS boot code, laid out as GRUB's is (rust/bios/stage1.nasm):
+# Chasm's BIOS boot code, laid out as GRUB's is (bios/stage1.nasm):
 #   stage1.bin  440 bytes for the disk's MBR; install-chasm patches in where
 #               stage 2 starts (offset 0x10, 8 bytes) and its length in
 #               sectors (offset 0x18, 2 bytes);
@@ -14,7 +14,7 @@ let
 in
 pkgs.runCommand "chasm-bios" { nativeBuildInputs = [ pkgs.nasm ]; } ''
   mkdir -p $out
-  nasm -f bin -o $out/stage1.bin ${../rust/bios/stage1.nasm}
+  nasm -f bin -o $out/stage1.bin ${../bios/stage1.nasm}
   cp ${openduet}/bootX64-blockio $out/stage2.bin
   cp ${openduet}/LICENSE.txt $out/LICENSE.OpenDuet.txt
 ''

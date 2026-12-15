@@ -11,3 +11,6 @@ Thumbs.db
 # nix build output
 result
 result-*
+
+# cargo build output
+/target/
