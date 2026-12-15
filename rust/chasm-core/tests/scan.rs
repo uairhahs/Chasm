@@ -547,3 +547,75 @@ mod bls_ids {
         );
     }
 }
+
+mod snapshots {
+    use super::*;
+    use chasm_core::bls;
+
+    fn snapshot(n: u32, kver: &str) -> Vec<u8> {
+        format!(
+            "title CachyOS\nversion Snapshot {n}\nsort-key cachyos\nefi /EFI/Linux/chasm-kept/{kver}.efi\nchasm-root-subvol @/.snapshots/{n}/snapshot\n"
+        )
+        .into_bytes()
+    }
+
+    fn tree() -> Tree {
+        Tree::default()
+            .add("loader\\entries\\chasm-snapshot-root-41.conf", snapshot(41, "6.18.1"), 0)
+            .add("loader\\entries\\chasm-snapshot-root-42.conf", snapshot(42, "6.18.2"), 0)
+            .add(
+                "loader\\entries\\chasm-snapshot-home-7.conf",
+                b"title Home\nversion Snapshot 7\nsort-key home\nefi /x.efi\nchasm-root-subvol @home/.snapshots/7/snapshot\n".to_vec(),
+                0,
+            )
+    }
+
+    #[test]
+    fn the_root_subvolume_key_is_read() {
+        let e = bls::parse(
+            "s",
+            "efi /a.efi\nchasm-root-subvol @/.snapshots/3/snapshot\n",
+        );
+        assert_eq!(e.root_subvol.as_deref(), Some("@/.snapshots/3/snapshot"));
+    }
+
+    #[test]
+    fn snapshot_entries_are_not_menu_entries_of_their_own() {
+        let found = scan(&mut tree(), &Rules::default(), &here());
+        assert!(
+            found.iter().all(|f| !f.title.contains("CachyOS")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn snapshots_for_a_sort_key_are_submenu_entries_newest_first() {
+        let subs = bls::snapshots(&mut tree(), "cachyos");
+        let shown: Vec<(&str, Option<&str>, Option<&str>)> = subs
+            .iter()
+            .map(|s| {
+                (
+                    s.title.as_str(),
+                    s.loader.as_deref(),
+                    s.root_subvol.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "Snapshot 42",
+                    Some("\\EFI\\Linux\\chasm-kept\\6.18.2.efi"),
+                    Some("@/.snapshots/42/snapshot")
+                ),
+                (
+                    "Snapshot 41",
+                    Some("\\EFI\\Linux\\chasm-kept\\6.18.1.efi"),
+                    Some("@/.snapshots/41/snapshot")
+                ),
+            ]
+        );
+        assert_eq!(subs[0].id.as_deref(), Some("chasm-snapshot-root-42.conf"));
+    }
+}

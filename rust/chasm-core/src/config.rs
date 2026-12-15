@@ -384,6 +384,8 @@ pub struct MenuEntry {
     pub id: Option<String>,
     /// What tells it apart from its submenu entries (a BLS entry's version).
     pub version: Option<String>,
+    /// `snapshots <sort-key>`: list those snapshot entries in the submenu.
+    pub snapshots: Option<String>,
 }
 
 /// One `submenuentry "Title" { ... }` inside a `menuentry`. Unset fields
@@ -401,6 +403,8 @@ pub struct SubEntry {
     pub add_options: Vec<String>,
     pub graphics: Option<bool>,
     pub volume: Vec<String>,
+    /// A btrfs snapshot to boot (handed over in `ChasmRootSubvol`).
+    pub root_subvol: Option<String>,
 }
 
 /// What starting an entry or submenu entry needs.
@@ -678,6 +682,7 @@ fn read_stanza(
             "options" => entry.options = value,
             "initrd" => entry.initrd = value,
             "disabled" => disabled = true,
+            "snapshots" => entry.snapshots = value,
             "graphics" => {
                 note(ignored, "graphics");
                 entry.graphics = Some(boolean(&tokens));

@@ -138,14 +138,7 @@ pub fn entries(
     own_dir: &str,
     notes: &mut Vec<String>,
 ) -> Vec<MenuEntry> {
-    let rules = Rules {
-        dont_scan_dirs: config.dont_scan_dirs.clone(),
-        dont_scan_files: config.dont_scan_files.clone(),
-        also_scan_dirs: config.also_scan_dirs.clone(),
-        linux_prefixes: config.linux_prefixes.clone(),
-        scan_all_linux_kernels: config.scan_all_linux_kernels,
-        fold_linux_kernels: config.fold_linux_kernels,
-    };
+    let rules = rules(config);
     let wants_scan = config.scanfor.iter().any(|s| *s != ScanFor::Manual);
     let disks = if wants_scan {
         // A firmware on a fast start-up path may leave disks unconnected.
@@ -161,7 +154,8 @@ pub fn entries(
         let kind = match source {
             ScanFor::Manual => {
                 if !manual_done {
-                    out.extend(config.entries.iter().cloned());
+                    let manual = config.entries.iter();
+                    out.extend(manual.map(|e| with_snapshots(fs, e.clone(), notes)));
                     manual_done = true;
                 }
                 continue;
@@ -243,6 +237,49 @@ pub fn entries(
         }
     }
     out
+}
+
+/// A menuentry with `snapshots <sort-key>` gets the snapshot entries with
+/// that sort key on its own volume as submenu entries
+/// (`rust/SNAPSHOTS.md`).
+fn with_snapshots(fs: &mut FileSystem, mut entry: MenuEntry, notes: &mut Vec<String>) -> MenuEntry {
+    let Some(key) = entry.snapshots.clone() else {
+        return entry;
+    };
+    let subs = if entry.volume.is_empty() {
+        chasm_core::bls::snapshots(&mut Own(fs), &key)
+    } else {
+        let disks = disks::list();
+        let infos: Vec<_> = disks.iter().map(|d| d.volume.clone()).collect();
+        let picked = chasm_core::volumes::pick_volume(&entry.volume, &infos);
+        if let Some(mut raw) = picked.and_then(|d| open_root(disks[d].handle)) {
+            chasm_core::bls::snapshots(&mut raw, &key)
+        } else {
+            notes.push(format!(
+                "snapshots {key}: volume {:?} not found",
+                entry.volume
+            ));
+            Vec::new()
+        }
+    };
+    notes.push(format!(
+        "snapshots {key}: {} for {:?}",
+        subs.len(),
+        entry.title
+    ));
+    entry.submenus.extend(subs);
+    entry
+}
+
+fn rules(config: &Config) -> Rules {
+    Rules {
+        dont_scan_dirs: config.dont_scan_dirs.clone(),
+        dont_scan_files: config.dont_scan_files.clone(),
+        also_scan_dirs: config.also_scan_dirs.clone(),
+        linux_prefixes: config.linux_prefixes.clone(),
+        scan_all_linux_kernels: config.scan_all_linux_kernels,
+        fold_linux_kernels: config.fold_linux_kernels,
+    }
 }
 
 fn open_root(handle: uefi::Handle) -> Option<Raw> {

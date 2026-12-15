@@ -34,6 +34,9 @@ pub struct Entry {
     /// `options` lines, in order.
     pub options: Vec<String>,
     pub architecture: Option<String>,
+    /// `chasm-root-subvol` (a Chasm extension): a btrfs snapshot this
+    /// entry boots (`rust/SNAPSHOTS.md`).
+    pub root_subvol: Option<String>,
 }
 
 /// Read one entry: `key value` lines, `#` comments; repeated `initrd` and
@@ -63,6 +66,7 @@ pub fn parse(id: &str, text: &str) -> Entry {
             "initrd" => e.initrd.push(value),
             "options" => e.options.push(value),
             "architecture" => e.architecture = Some(value),
+            "chasm-root-subvol" => e.root_subvol = Some(value),
             _ => {}
         }
     }
@@ -193,7 +197,11 @@ fn boot(e: &Entry) -> (String, Option<String>) {
 /// Menu entries for the volume's BLS entries, and the volume paths of the
 /// programs they start (so plain scanning leaves those out).
 pub fn found(files: &mut dyn Files) -> (Vec<Found>, Vec<String>) {
-    let all = entries(files);
+    // Snapshot entries only appear under their menuentry's `snapshots`.
+    let all: Vec<Entry> = entries(files)
+        .into_iter()
+        .filter(|e| e.root_subvol.is_none())
+        .collect();
     let mut claimed = Vec::new();
     let mut out: Vec<Found> = Vec::new();
     let mut keys: Vec<(Option<String>, Option<String>, String)> = Vec::new();
@@ -236,4 +244,25 @@ pub fn found(files: &mut dyn Files) -> (Vec<Found>, Vec<String>) {
         });
     }
     (out, claimed)
+}
+
+/// Snapshot entries (with `chasm-root-subvol`) whose sort key is
+/// `sort_key`, newest first, as submenu entries of the menuentry that asks
+/// for them with `snapshots <sort-key>`.
+pub fn snapshots(files: &mut dyn Files, sort_key: &str) -> Vec<SubEntry> {
+    entries(files)
+        .into_iter()
+        .filter(|e| e.root_subvol.is_some() && e.sort_key.as_deref() == Some(sort_key))
+        .map(|e| {
+            let (loader, options) = boot(&e);
+            SubEntry {
+                title: e.version.clone().unwrap_or_else(|| e.id.clone()),
+                id: Some(format!("{}.conf", e.id)),
+                loader: Some(loader),
+                options,
+                root_subvol: e.root_subvol,
+                ..SubEntry::default()
+            }
+        })
+        .collect()
 }

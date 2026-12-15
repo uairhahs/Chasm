@@ -11,6 +11,7 @@ mod loader_interface;
 mod pci;
 mod scanning;
 mod screen;
+mod snapshot;
 mod theme;
 
 use alloc::format;
@@ -1237,6 +1238,11 @@ fn start(
 ) -> Result<(), String> {
     let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
     loader_interface::selected(&bli::ids(&config.entries, &shown), item);
+    let subvol = match item {
+        Item::Sub(e, s) => config.entries[e].submenus[s].root_subvol.as_deref(),
+        _ => None,
+    };
+    snapshot::hand_over(subvol, notes);
     let mut options = None;
     let path = match item {
         Item::Entry(_) | Item::Sub(..) => {

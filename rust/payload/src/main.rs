@@ -36,6 +36,16 @@ fn main() -> Status {
             println!("chasm-payload {name}: {value}");
         }
     }
+    // The snapshot Chasm handed over, as an initramfs would read it.
+    let chasm = runtime::VariableVendor(uefi::guid!("566b7a8d-3efe-4971-b945-33f954bd69d8"));
+    match runtime::get_variable_boxed(cstr16!("ChasmRootSubvol"), &chasm) {
+        Ok((data, attrs)) => println!(
+            "chasm-payload ChasmRootSubvol: {} volatile={}",
+            core::str::from_utf8(&data).unwrap_or("?"),
+            !attrs.contains(runtime::VariableAttributes::NON_VOLATILE)
+        ),
+        Err(_) => println!("chasm-payload ChasmRootSubvol: none"),
+    }
     if let Some(pcrs) = read_pcrs() {
         println!("chasm-payload pcrs: {pcrs}");
         print_event_log();
@@ -80,7 +90,7 @@ fn print_event_log() {
     };
     for event in log.iter() {
         let pcr = event.pcr_index().0;
-        if pcr > 7 {
+        if pcr > 7 && pcr != 12 {
             continue;
         }
         let mut data = alloc::string::String::new();

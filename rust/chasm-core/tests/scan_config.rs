@@ -83,3 +83,17 @@ fn linux_kernel_settings_default_on_and_can_be_turned_off() {
     assert!(!c.scan_all_linux_kernels && !c.fold_linux_kernels);
     assert!(c.ignored.is_empty(), "{:?}", c.ignored);
 }
+
+#[test]
+fn a_menuentry_can_ask_for_its_snapshots() {
+    let c = chasm_core::config::parse(
+        "menuentry \"CachyOS\" {\n    loader /EFI/Linux/cachyos.efi\n    snapshots cachyos\n}\n",
+        &mut |_| None,
+    );
+    assert_eq!(c.entries[0].snapshots.as_deref(), Some("cachyos"));
+    assert!(
+        c.ignored.iter().all(|(t, _)| t != "snapshots"),
+        "{:?}",
+        c.ignored
+    );
+}
