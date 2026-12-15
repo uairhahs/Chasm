@@ -75,8 +75,9 @@ cargo build --release --target x86_64-unknown-uefi -p chasm
 
 ## Test
 
-`cargo test` runs the host tests and the VM tests. The VM tests need QEMU with OVMF, mtools and
-`nix-build`, which builds EDK2's USB mouse driver (OVMF doesn't ship one), a software TPM and the
+`cargo test` runs the host tests and the VM tests. The VM tests need QEMU with OVMF, mtools,
+`uv` (the firmware-variable tests run virt-firmware through `uvx`), `sbsign` and `openssl` (the
+Secure Boot tests), and `nix-build`, which builds EDK2's USB mouse driver (OVMF doesn't ship one), a software TPM and the
 BIOS boot code, and fetches the pinned RefindPlus release the differential tests compare Chasm
 with. `nix flake check` adds the NixOS VM tests.
 
