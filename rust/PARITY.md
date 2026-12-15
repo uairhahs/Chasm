@@ -275,7 +275,8 @@ PCs), so a fleet can use one boot manager everywhere.
 - [ ] Chasm holds its own volume open exclusively while a loader runs; a
       loader opening that volume exclusively too fails (the test payload
       opens it as Linux's EFI stub and GRUB do, non-exclusively)
-- [ ] Try on real hardware and a real VPS
+- [x] Try on a real VPS (SeaBIOS, GPT disk with a BIOS boot partition)
+- [ ] Try on real hardware with a legacy BIOS
 
 ### NixOS
 
