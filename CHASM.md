@@ -10,9 +10,16 @@ machines. Its changes were developed with AI assistance (Claude, Anthropic) and 
 - Licence: GPL-3.0-or-later, as upstream (see `LICENSE.txt`, `COPYING.txt`). Upstream copyright
   notices are kept; changed files are listed below.
 
+This branch holds two boot managers:
+
+- **chasm (Rust)**, in [`rust/`](rust/): a rewrite from scratch, covering only what my own setup uses.
+  It is my default boot manager. See [chasm (Rust)](#chasm-rust) below.
+- **chasm (C)**: RefindPlus plus the small changes listed under [Changes from upstream](#changes-from-upstream),
+  kept as the reference the Rust version is tested against and as a fallback boot entry.
+
 ## Versioning
 
-Branch `chasm` is upstream's release tag plus the changes below. Versions are the upstream version
+The C sources are upstream's release tag plus the changes below. Versions are the upstream version
 plus `-chasmN`, e.g. `0.14.2.AF-chasm1`, shown on the About screen and in the SBAT
 `refindplus.chasm` entry.
 
@@ -44,3 +51,60 @@ to build, signing off. Binaries are signed locally with my own Secure Boot keys.
 
 The commit-to-branch lookup took `origin/HEAD -> origin/chasm` as a branch name when the fork's
 default branch contains the commit; the alias line is now skipped.
+
+## chasm (Rust)
+
+A UEFI boot manager in Rust (`rust/`), written test-first with AI assistance. It is a drop-in for
+the subset of RefindPlus I use: put `chasm_x64.efi` next to RefindPlus in `EFI/refind/` and it
+reads the same `config.conf` (and `include`s), theme, `drivers_x64` and `vars/PreviousBoot`, so the
+two can be switched freely. It is not a general replacement for RefindPlus.
+
+**Supported:** manual `menuentry` stanzas (`loader`, `icon`, `volume` by partition GUID, label or
+name, `ostype`); `timeout` and `default_selection` (including `+` for the last booted entry); the
+graphical menu with banner, selection images, PNG font and icons; `showtools` (shell, gdisk,
+memtest, reboot, shutdown, firmware, exit); keyboard, mouse (`enable_mouse`, `mouse_size`,
+`mouse_speed`) and touch (`enable_touch`); `resolution`; Secure Boot (firmware verifies whatever
+chasm loads). **Not supported:** auto-scanning, Mac and legacy BIOS support, filesystem drivers,
+the config editor, and anything else not listed.
+
+**Behaviour that differs from RefindPlus:**
+
+- The countdown is only stopped by real input. Pointer reports with no movement or button change
+  are ignored, and pointer input in the menu's first 300 ms is ignored (some firmware mouse drivers
+  hand over a stale click as the menu opens).
+- Choosing an entry shows a start screen (the entry's icon, centred, and "Starting <title>"),
+  then fades to black before the loader starts, so no menu is left in display memory for the OS
+  to flash.
+- Only what changed is redrawn (selection, countdown, pointer), and theme images are scaled once.
+- No text is printed over the menu; firmware consoles may draw it over the graphics. Instead,
+  `chasm.log` is written next to chasm before each start: graphics outputs and modes, screen
+  updates, pointer reports per poll, special keys, what stopped the countdown, screenshots.
+- F10 saves a screenshot read back from the screen as `screenshot_NNN.bmp` next to chasm; a camera
+  icon shows in the top-right corner for 1.5 s.
+- Tools whose program isn't installed are hidden.
+- `volume UUID <guid>` matches the GUID (RefindPlus reads the word `UUID` and falls back to its own
+  volume). See `rust/PLAN.md` for other RefindPlus behaviour found while porting.
+
+**Layout:** `rust/chasm-core` (`no_std`, all the logic, host-tested), `rust/chasm` (the
+`x86_64-unknown-uefi` binary, no `unsafe`), `rust/payload` (test loaders), `rust/vm` (QEMU + OVMF
+test harness). Plan, test seams and status: [`rust/PLAN.md`](rust/PLAN.md).
+
+**Build:**
+
+```sh
+cd rust
+cargo build --release --target x86_64-unknown-uefi -p chasm
+# target/x86_64-unknown-uefi/release/chasm.efi
+```
+
+`rust-toolchain.toml` pins the toolchain and target, so `rustup` installs both.
+
+**Test:** `cargo test` in `rust/` runs the host tests and the VM tests. The VM tests need QEMU with
+OVMF, mtools and `nix-build` (to build EDK2's USB mouse driver, which OVMF doesn't ship). Parity
+tests run the same scenarios on stock RefindPlus and chasm (C) when `CHASM_STOCK_EFI` and
+`CHASM_C_EFI` point at those binaries, and skip otherwise. Lints: `cargo clippy` (pedantic) for the
+host crates and for `--target x86_64-unknown-uefi`.
+
+**Install:** copy `chasm.efi` to `EFI/refind/chasm_x64.efi`, sign it with your Secure Boot keys
+(e.g. `sbctl sign -s`), and add a firmware boot entry for it (e.g. `efibootmgr --create`), keeping
+RefindPlus as a fallback entry.

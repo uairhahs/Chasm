@@ -1,9 +1,9 @@
 # chasm in Rust: plan
 
 A Rust rewrite of chasm (this repo's patched RefindPlus), developed test-first
-with the `tdd` skill (`.claude/skills/tdd`, pinned in `skills-lock.json`) and
+with the `tdd` skill from mattpocock/skills (pinned in `skills-lock.json`, not vendored) and
 checked in a QEMU + OVMF VM before it goes near real hardware. The C sources in
-this branch stay as the reference implementation.
+this repo stay as the reference implementation.
 
 ## Scope of the first milestone
 
