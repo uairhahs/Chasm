@@ -275,8 +275,12 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       `LoaderTimeInitUSec`/`ExecUSec`, `LoaderFeatures`; read and clear
       `LoaderEntryOneShot`, read `LoaderEntryDefault` and
       `LoaderConfigTimeout(OneShot)`
-- [ ] A NixOS module in a flake in this repo (`boot.loader.chasm`, using
-      NixOS's `boot.loader.external`): installs and signs Chasm and writes
-      the entries, without systemd-boot
-- [ ] VM test: a NixOS system built with the module boots in the harness,
-      and so does its previous generation
+- [x] A NixOS module in a flake in this repo (`boot.loader.chasm`, using
+      NixOS's `boot.loader.external`, `nix/`): installs Chasm and its
+      config (and a theme) and writes an entry per generation and
+      specialisation, kernels and initrds in `EFI/nixos`, removing what
+      old generations left; registers a "Chasm" firmware entry
+- [ ] Signing Chasm (and the kernels) for Secure Boot from the module
+- [x] VM test (`nix flake check`): a NixOS system built with the module
+      boots through Chasm, which starts the newest generation
+- [ ] VM test: the previous generation boots from the submenu

@@ -1,0 +1,42 @@
+{
+  description = "Chasm: a personal, AI-assisted boot manager (RefindPlus fork and Rust rewrite)";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+    }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs {
+        inherit system;
+        overlays = [ rust-overlay.overlays.default ];
+      };
+    in
+    {
+      packages.${system} = rec {
+        chasm = pkgs.callPackage ./nix/package.nix { };
+        default = chasm;
+      };
+
+      nixosModules = rec {
+        chasm = import ./nix/module.nix self;
+        default = chasm;
+      };
+
+      checks.${system} = {
+        nixos = pkgs.testers.runNixOSTest (import ./nix/test.nix self);
+      };
+
+      formatter.${system} = pkgs.nixfmt-tree;
+    };
+}

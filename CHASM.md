@@ -108,3 +108,42 @@ host crates and for `--target x86_64-unknown-uefi`.
 **Install:** copy `chasm.efi` to `EFI/refind/chasm_x64.efi`, sign it with your Secure Boot keys
 (e.g. `sbctl sign -s`), and add a firmware boot entry for it (e.g. `efibootmgr --create`), keeping
 RefindPlus as a fallback entry.
+
+## NixOS
+
+The flake in this repo builds Chasm (Rust) and provides a NixOS module,
+`boot.loader.chasm`, that makes Chasm a NixOS machine's boot manager in place
+of systemd-boot:
+
+```nix
+{
+  inputs.chasm.url = "github:uairhahs/chasm";
+
+  outputs = { nixpkgs, chasm, ... }: {
+    nixosConfigurations.example = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        chasm.nixosModules.chasm
+        {
+          boot.loader.chasm.enable = true;
+          boot.loader.efi.canTouchEfiVariables = true;
+        }
+      ];
+    };
+  };
+}
+```
+
+On every switch the module copies Chasm to `EFI/chasm/` on the ESP, writes
+its `config.conf`, and writes a Boot Loader Specification entry for each
+generation and specialisation (`loader/entries/nixos-generation-N.conf`,
+kernels and initrds in `EFI/nixos/`). Chasm shows them as one "NixOS" entry
+with older generations in its submenu. Options: `configurationLimit`,
+`installAsRemovable`, `defaultSelection`, `theme`, `extraConfig`.
+
+Not yet: Secure Boot signing, `bootctl` and
+`systemctl reboot --boot-loader-entry=` (systemd's Boot Loader Interface),
+initrd secrets (`boot.initrd.secrets`).
+
+`nix flake check` runs a NixOS VM test that boots a machine built with the
+module through Chasm.
