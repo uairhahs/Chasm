@@ -1,0 +1,9 @@
+#!/bin/sh
+# snapper plugin (/usr/lib/snapper/plugins/): keep Chasm's snapshot
+# entries and kept kernels on the ESP in step after snapshots come and go.
+case "$1" in
+    create-snapshot-post | delete-snapshot-post | modify-snapshot-post)
+        exec /usr/bin/chasm-snapshots sync
+        ;;
+esac
+exit 0

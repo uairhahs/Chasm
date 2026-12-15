@@ -39,6 +39,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "chasm-snapshots"
+version = "0.1.0"
+
+[[package]]
 name = "chasm-vm"
 version = "0.1.0"
 dependencies = [

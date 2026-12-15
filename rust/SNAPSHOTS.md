@@ -89,9 +89,14 @@ Once booted, `snapper rollback` makes the snapshot permanent.
 - [x] Chasm: `chasm-root-subvol`, `snapshots <sort-key>`, the volatile
       variable and the PCR 12 measurement (VM tests in
       `vm/tests/snapshots.rs`)
-- [ ] `chasm-snapshots sync` (kept UKIs, entries), its snapper plugin and
-      pacman hook
-- [ ] `chasm-snapshots generator` and its dracut module
+- [x] `chasm-snapshots sync` (kept UKIs, entries, ESP space guard), its
+      snapper plugin and pacman hook (`chasm-snapshots/dist/`); host tests
+- [x] `chasm-snapshots generator` (installed as
+      `chasm-snapshots-generator`) and its dracut module; host tests for
+      the units
+- [ ] Packaging for Arch (a PKGBUILD) and installing it on the CachyOS
+      machine; its menuentry gets `snapshots <sort_key>`
+- [ ] The generator in a real initramfs (VM: an Arch image with snapper)
 - [ ] The firmware check on real hardware: the OS can't create a volatile
       variable
 - [ ] A snapshot booted on real hardware
