@@ -221,11 +221,19 @@ pub fn scan(files: &mut dyn Files, rules: &Rules, place: &Place) -> Vec<Found> {
         rules,
         place,
         found: Vec::new(),
+        claimed: Vec::new(),
         fallback: true,
         release_read: false,
         release: None,
     };
     s.windows();
+    // Chasm extension: Boot Loader Specification Type #1 entries.
+    let (bls, claimed) = crate::bls::found(s.files);
+    if !bls.is_empty() {
+        s.fallback = false;
+    }
+    s.found.extend(bls);
+    s.claimed = claimed;
     if s.dir("") {
         s.fallback = false;
     }
@@ -274,6 +282,8 @@ struct Scanner<'a> {
     rules: &'a Rules,
     place: &'a Place<'a>,
     found: Vec<Found>,
+    /// Programs `loader\\entries` already starts (left out of plain scanning).
+    claimed: Vec<String>,
     /// Nothing found yet that makes the fallback loader redundant.
     fallback: bool,
     /// `os-release` has been read (into `release`).
@@ -355,6 +365,7 @@ impl Scanner<'_> {
                 || OTHER_ARCHES.iter().any(|a| lower.contains(a))
                 || lower.starts_with("efi_shell-")
                 || entries.iter().any(|e| e.name.eq_ignore_ascii_case(&signed))
+                || self.claimed.iter().any(|c| c.eq_ignore_ascii_case(&full))
                 || !self.valid_loader(&full);
             if !skip {
                 loaders.push(entry.clone());

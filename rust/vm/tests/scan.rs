@@ -95,3 +95,37 @@ fn a_kernel_in_boot_starts_with_its_initrd_and_refind_linux_conf_options() {
         vm.serial()
     );
 }
+
+#[test]
+fn a_nixos_style_esp_boots_its_newest_generation() {
+    let scratch = Scratch::new("scan-bls");
+    let entry = |generation: u32| {
+        format!(
+            "title NixOS\nversion Generation {generation}\nlinux /EFI/nixos/kernel-{generation}.efi\ninitrd /EFI/nixos/initrd-{generation}.efi\noptions init=/nix/store/s{generation}/init\nsort-key nixos\n"
+        )
+    };
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", "timeout 1\n")
+        .file("loader/entries/nixos-generation-9.conf", entry(9))
+        .file("loader/entries/nixos-generation-10.conf", entry(10))
+        .copy("EFI/nixos/kernel-9.efi", &efi("chasm-payload"))
+        .copy("EFI/nixos/kernel-10.efi", &efi("chasm-payload"))
+        .file("EFI/nixos/initrd-9.efi", "initrd")
+        .file("EFI/nixos/initrd-10.efi", "initrd");
+    let vm = Vm::boot(&scratch, &esp, Options::default());
+    assert!(menu(&vm).contains("(1 entries"), "{}", vm.serial());
+    let started = vm.wait_for("chasm-payload started:", Duration::from_secs(30));
+    assert!(
+        started.is_some_and(|l| l.contains(r"\EFI\nixos\kernel-10.efi")),
+        "{}",
+        vm.serial()
+    );
+    let options = vm.wait_for("chasm-payload options:", Duration::from_secs(10));
+    assert_eq!(
+        options.as_deref(),
+        Some(r"chasm-payload options: [init=/nix/store/s10/init initrd=\EFI\nixos\initrd-10.efi]"),
+        "{}",
+        vm.serial()
+    );
+}

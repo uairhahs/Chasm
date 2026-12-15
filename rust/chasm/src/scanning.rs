@@ -207,14 +207,19 @@ pub fn entries(
             // Chasm's own volume cannot be opened again to read its label.
             let label = v.fs_label.clone();
             let volume_name = scan::volume_name(label.as_deref(), disk.esp, v.part_name.as_deref());
-            // Name the volume so starting finds it again: the partition
-            // GUID when there is one, else the label or partition name.
-            let Some(spec) = v
+            // Name the volume so starting finds it again: none for Chasm's
+            // own (starting uses its own volume then), else the partition
+            // GUID, the label or the partition name.
+            let spec: Vec<String> = if is_own {
+                Vec::new()
+            } else if let Some(s) = v
                 .part_guid
                 .clone()
                 .or_else(|| label.clone())
                 .or_else(|| v.part_name.clone())
-            else {
+            {
+                vec![s]
+            } else {
                 notes.push(format!(
                     "scan: a volume with no GUID, label or name was skipped ({} loaders)",
                     found.len()
@@ -225,7 +230,7 @@ pub fn entries(
                 out.push(MenuEntry {
                     title: scan::menu_title(&f.title, &volume_name, disk.esp),
                     loader: Some(f.loader),
-                    volume: vec![spec.clone()],
+                    volume: spec.clone(),
                     ostype: f.ostype,
                     icon_names: f.icons,
                     options: f.options,

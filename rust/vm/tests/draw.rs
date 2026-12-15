@@ -51,7 +51,7 @@ fn draws_the_background_colour_and_each_entry_icon_in_its_tile() {
     let payload = efi("chasm-payload");
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", CONFIG)
+        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{CONFIG}"))
         .file("EFI/icons/red.png", png_solid(128, 128, RED))
         .file("EFI/icons/green.png", png_solid(128, 128, GREEN))
         .copy("EFI/payload/a.efi", &payload)
@@ -83,7 +83,7 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
     let config = "timeout 0\nenable_mouse\nicons_dir /EFI/icons\nscreen_rgb 21 18 23\nmenuentry A {\n    loader /x.efi\n}\n";
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", config)
+        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{config}"))
         .file("EFI/icons/mouse.png", png_solid(16, 16, MAGENTA))
         .copy(
             "EFI/BOOT/drivers_x64/UsbMouseDxe.efi",
@@ -136,7 +136,7 @@ fn start_esp(config: &str) -> Esp {
     let payload = efi("chasm-payload");
     Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", config)
+        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{config}"))
         .file("EFI/icons/red.png", png_solid(128, 128, RED))
         .file("EFI/icons/green.png", png_solid(128, 128, GREEN))
         .copy("EFI/payload/slow.efi", &payload)
@@ -203,7 +203,7 @@ fn f10_saves_what_is_on_screen_as_a_bmp() {
     let payload = efi("chasm-payload");
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", config)
+        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{config}"))
         .file("EFI/icons/red.png", png_solid(128, 128, RED))
         .file("EFI/icons/green.png", png_solid(128, 128, GREEN))
         .copy("EFI/payload/a.efi", &payload)

@@ -377,3 +377,152 @@ mod kernels {
         );
     }
 }
+
+/// Boot Loader Specification Type #1 entries (`loader/entries/*.conf`), as
+/// NixOS and systemd-boot write them: a Chasm extension, RefindPlus has
+/// none.
+mod bls {
+    use super::*;
+
+    fn entry(generation: u32, date: &str) -> Vec<u8> {
+        format!(
+            "title NixOS\nversion Generation {generation} NixOS Xantusia 26.11, Linux Kernel 6.12.{generation}, built on {date}\nlinux /EFI/nixos/k{generation}-bzImage.efi\ninitrd /EFI/nixos/i{generation}-initrd.efi\noptions init=/nix/store/s{generation}/init root=fstab\noptions loglevel=4\nmachine-id 0123456789abcdef0123456789abcdef\nsort-key nixos\n"
+        )
+        .into_bytes()
+    }
+
+    fn nixos() -> Tree {
+        Tree::default()
+            .add(
+                "loader\\entries\\nixos-generation-9.conf",
+                entry(9, "2026-12-01"),
+                0,
+            )
+            .add(
+                "loader\\entries\\nixos-generation-10.conf",
+                entry(10, "2026-12-08"),
+                0,
+            )
+            .add(
+                "loader\\entries\\nixos-generation-8.conf",
+                entry(8, "2026-11-20"),
+                0,
+            )
+            .efi("EFI\\nixos\\k8-bzImage.efi")
+            .efi("EFI\\nixos\\k9-bzImage.efi")
+            .efi("EFI\\nixos\\k10-bzImage.efi")
+            .add("EFI\\nixos\\i10-initrd.efi", b"initrd".to_vec(), 0)
+    }
+
+    #[test]
+    fn the_newest_generation_is_the_entry_with_its_kernel_initrd_and_options() {
+        let found = scan(&mut nixos(), &Rules::default(), &here());
+        assert_eq!(
+            loaders(&found),
+            ["\\EFI\\nixos\\k10-bzImage.efi"],
+            "{found:#?}"
+        );
+        let e = &found[0];
+        assert_eq!(e.title, "NixOS");
+        assert_eq!(e.ostype, Some('L'));
+        assert_eq!(e.icons, ["os_nixos", "os_linux"]);
+        assert_eq!(
+            e.options.as_deref(),
+            Some(
+                "init=/nix/store/s10/init root=fstab loglevel=4 initrd=\\EFI\\nixos\\i10-initrd.efi"
+            )
+        );
+    }
+
+    #[test]
+    fn older_generations_are_submenu_entries_newest_first() {
+        let found = scan(&mut nixos(), &Rules::default(), &here());
+        let subs: Vec<(&str, Option<&str>)> = found[0]
+            .submenus
+            .iter()
+            .map(|s| (s.title.as_str(), s.loader.as_deref()))
+            .collect();
+        assert_eq!(
+            subs,
+            [
+                (
+                    "Generation 9 NixOS Xantusia 26.11, Linux Kernel 6.12.9, built on 2026-12-01",
+                    Some("\\EFI\\nixos\\k9-bzImage.efi")
+                ),
+                (
+                    "Generation 8 NixOS Xantusia 26.11, Linux Kernel 6.12.8, built on 2026-11-20",
+                    Some("\\EFI\\nixos\\k8-bzImage.efi")
+                ),
+            ]
+        );
+        assert_eq!(
+            found[0].submenus[1].options.as_deref(),
+            Some(
+                "init=/nix/store/s8/init root=fstab loglevel=4 initrd=\\EFI\\nixos\\i8-initrd.efi"
+            )
+        );
+    }
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        // "Generation 10" is newer than "Generation 9".
+        let found = scan(&mut nixos(), &Rules::default(), &here());
+        assert!(found[0].loader.contains("k10"));
+    }
+
+    #[test]
+    fn different_titles_or_sort_keys_are_separate_entries() {
+        let mut t = nixos().add(
+            "loader\\entries\\nixos-generation-10-specialisation-gaming.conf",
+            String::from_utf8(entry(10, "2026-12-08"))
+                .unwrap()
+                .replace("title NixOS", "title NixOS (gaming)")
+                .into_bytes(),
+            0,
+        );
+        let found = scan(&mut t, &Rules::default(), &here());
+        let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
+        // Same sort key and version: the spec then orders by file name,
+        // newest version first (systemd-boot shows the same order).
+        assert_eq!(titles, ["NixOS (gaming)", "NixOS"]);
+    }
+
+    #[test]
+    fn an_efi_entry_starts_that_program() {
+        let mut t = Tree::default()
+            .add(
+                "loader\\entries\\memtest.conf",
+                b"title Memtest86+\nefi /EFI/memtest/memtest.efi\n".to_vec(),
+                0,
+            )
+            .efi("EFI\\memtest\\memtest.efi");
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(loaders(&found), ["\\EFI\\memtest\\memtest.efi"]);
+        assert_eq!(found[0].title, "Memtest86+");
+        assert_eq!(found[0].options, None);
+    }
+
+    #[test]
+    fn entries_for_other_architectures_are_skipped() {
+        let mut t = Tree::default().add(
+            "loader\\entries\\arm.conf",
+            b"title Arm\narchitecture aa64\nlinux /vmlinuz\n".to_vec(),
+            0,
+        );
+        assert_eq!(scan(&mut t, &Rules::default(), &here()), Vec::new());
+    }
+
+    #[test]
+    fn an_entry_without_a_title_is_named_after_its_file() {
+        let mut t = Tree::default()
+            .add(
+                "loader\\entries\\arch.conf",
+                b"linux /vmlinuz-linux\n".to_vec(),
+                0,
+            )
+            .efi("vmlinuz-linux");
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(found[0].title, "arch");
+        assert_eq!(found[0].loader, "\\vmlinuz-linux");
+    }
+}

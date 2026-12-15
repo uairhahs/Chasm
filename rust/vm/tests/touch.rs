@@ -26,7 +26,7 @@ fn boot(name: &str) -> (Scratch, Vm) {
     let payload = efi("chasm-payload");
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", CONFIG)
+        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{CONFIG}"))
         .copy("EFI/payload/a.efi", &payload)
         .copy("EFI/payload/b.efi", &payload)
         .copy(

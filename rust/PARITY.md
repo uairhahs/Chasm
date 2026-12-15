@@ -257,13 +257,18 @@ Goal: Chasm can be the boot manager of a NixOS machine, with every
 generation bootable and `nixos-rebuild`, `bootctl` and
 `systemctl reboot --boot-loader-entry=` working.
 
-- [ ] Boot Loader Specification type 1 entries (`\loader\entries\*.conf`:
-      `title`, `version`, `sort-key`, `linux`, several `initrd`, `options`,
-      `efi`, `architecture`), as NixOS's systemd-boot builder writes them
+- [x] Boot Loader Specification type 1 entries (`\loader\entries\*.conf`:
+      `title`, `version`, `sort-key`, `machine-id`, `linux`, several
+      `initrd`, several `options`, `efi`, `architecture`), as NixOS's
+      systemd-boot builder writes them, on every scanned volume; the
+      programs they start are left out of plain scanning
 - [ ] Type 2 entries: unified kernel images in `\EFI\Linux\`, titled from
       their `.osrel` section (as lanzaboote writes them, signed for Secure Boot)
-- [ ] BLS ordering (`sort-key`, then version, newest first); NixOS
-      generations shown as one entry with older generations in its submenu
+- [x] BLS ordering (`sort-key`, `machine-id`, then version newest first,
+      UAPI version comparison; then file name); entries with the same sort
+      key, machine ID and title shown as one entry, older versions (NixOS
+      generations) in its submenu
+- [ ] Boot counting (`+N-M` file name suffixes)
 - [ ] `\loader\loader.conf` `default` and `timeout`
 - [ ] systemd's Boot Loader Interface: write `LoaderInfo`,
       `LoaderDevicePartUUID`, `LoaderEntries`, `LoaderEntrySelected`,

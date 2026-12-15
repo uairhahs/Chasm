@@ -12,7 +12,7 @@ fn esp(config: &str) -> Esp {
     let payload = efi("chasm-payload");
     Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", config)
+        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{config}"))
         .copy("EFI/payload/a.efi", &payload)
         .copy("EFI/payload/b.efi", &payload)
 }
