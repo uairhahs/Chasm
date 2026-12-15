@@ -132,6 +132,10 @@ const ICONS: &[(&str, &[u8])] = &[
         "func_about",
         include_bytes!("../builtin/png/func_about.png"),
     ),
+    (
+        "func_bootorder",
+        include_bytes!("../builtin/png/func_bootorder.png"),
+    ),
     ("func_exit", include_bytes!("../builtin/png/func_exit.png")),
     (
         "func_firmware",

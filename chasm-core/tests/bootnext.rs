@@ -294,3 +294,70 @@ fn file_path_text_is_none_without_a_file_path_node() {
         None
     );
 }
+
+// Making Chasm the firmware's default (`make_default` tool): its own entry
+// first in `BootOrder`, everything else kept in order.
+
+fn chasm_path() -> Vec<u8> {
+    [
+        hd(GUID_BYTES, true),
+        file(r"\EFI\chasm\chasm_x64.efi"),
+        end(),
+    ]
+    .concat()
+}
+
+#[test]
+fn boot_order_is_read_and_written_as_little_endian_numbers() {
+    let bytes = [0x01, 0x00, 0x00, 0x00, 0x0a, 0x30];
+    assert_eq!(bootnext::parse_order(&bytes), [0x0001, 0x0000, 0x300a]);
+    assert_eq!(bootnext::encode_order(&[0x0001, 0x0000, 0x300a]), bytes);
+    // A stray odd byte is not a number.
+    assert_eq!(bootnext::parse_order(&[0x02, 0x00, 0x07]), [0x0002]);
+}
+
+#[test]
+fn putting_an_entry_first_keeps_the_others_in_order() {
+    assert_eq!(bootnext::put_first(&[1, 0, 3], 3), [3, 1, 0]);
+    assert_eq!(bootnext::put_first(&[1, 0], 7), [7, 1, 0]);
+    assert_eq!(bootnext::put_first(&[], 7), [7]);
+    assert_eq!(bootnext::put_first(&[7, 1], 7), [7, 1]);
+    // A number listed twice is listed once, first.
+    assert_eq!(bootnext::put_first(&[1, 7, 0, 7], 7), [7, 1, 0]);
+}
+
+#[test]
+fn chasm_s_own_entry_is_found_by_its_exact_device_path_without_a_gpt_guid() {
+    let mbr = [hd(GUID_BYTES, false), file(r"\EFI\BOOT\BOOTX64.EFI"), end()].concat();
+    let list = options(&[(0x0004, windows_path()), (0x0005, mbr.clone())]);
+    assert_eq!(
+        bootnext::find_own(&list, &mbr, None, r"\EFI\BOOT\BOOTX64.EFI"),
+        Some(0x0005)
+    );
+}
+
+#[test]
+fn chasm_s_own_entry_is_found_by_partition_and_file_when_the_path_differs() {
+    // The firmware's entry in short form, Chasm's path in long form.
+    let long = [node(2, 1, &[0; 8]), chasm_path()].concat();
+    let list = options(&[(0x0003, chasm_path())]);
+    assert_eq!(
+        bootnext::find_own(&list, &long, Some(GUID), r"\efi\CHASM\chasm_x64.efi"),
+        Some(0x0003)
+    );
+    assert_eq!(
+        bootnext::find_own(&list, &long, Some(GUID), r"\EFI\refind\refind_x64.efi"),
+        None
+    );
+}
+
+#[test]
+fn an_inactive_entry_is_activated_and_otherwise_unchanged() {
+    let mut bytes = load_option("Chasm", &chasm_path(), b"opt");
+    bytes[0] = 0;
+    let option = LoadOption::decode(&bytes).unwrap();
+    assert!(!option.is_active());
+    let active = option.activated();
+    assert!(active.is_active());
+    assert_eq!(active.encode(), load_option("Chasm", &chasm_path(), b"opt"));
+}

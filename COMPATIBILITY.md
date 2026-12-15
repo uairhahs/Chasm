@@ -184,6 +184,13 @@ a VM test for anything visible from outside.
 ### Tools (`showtools`)
 
 - [x] `shell`, `gdisk`, `memtest`, `reboot`, `shutdown`, `firmware`, `about`, `exit`
+- [x] `make_default` (Chasm's own, not RefindPlus's): puts the firmware's
+      entry for Chasm first in `BootOrder`, creating it when there is none
+      and marking it active when it isn't; every other entry keeps its
+      place, and nothing is deleted. Done from UEFI, so it works on firmware
+      that hides its boot entries from the running OS. The result shows on
+      the About screen's layout and goes to chasm.log (VM test in
+      `vm/tests/make_default.rs`).
 - [ ] `hidden_tags`, `bootorder`, `fwupdate`, `mok_tool`,
       `netboot`, `install`, `windows_recovery`
 - [ ] `also_scan_tool_dirs`, `dont_scan_tools`, `firmware_bootnum`

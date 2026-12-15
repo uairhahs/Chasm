@@ -89,6 +89,21 @@ impl LoadOption {
         })
     }
 
+    /// Whether the firmware may start the entry (`LOAD_OPTION_ACTIVE`).
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.attributes & ACTIVE != 0
+    }
+
+    /// The same entry, marked active.
+    #[must_use]
+    pub fn activated(&self) -> Self {
+        Self {
+            attributes: self.attributes | ACTIVE,
+            ..self.clone()
+        }
+    }
+
     /// The file the entry starts: its file-path nodes joined.
     #[must_use]
     pub fn file_path(&self) -> Option<String> {
@@ -187,6 +202,50 @@ pub fn find_entry(
             .is_some_and(|f| normal_path(&f).eq_ignore_ascii_case(&loader));
         (same_disk && same_file).then_some(*number)
     })
+}
+
+/// The number of the entry for Chasm itself: one with exactly
+/// `device_path`, else (when Chasm's partition has a GPT GUID) one starting
+/// `loader` from that partition, as [`find_entry`] matches.
+#[must_use]
+pub fn find_own(
+    options: &[(u16, LoadOption)],
+    device_path: &[u8],
+    partition_guid: Option<&str>,
+    loader: &str,
+) -> Option<u16> {
+    options
+        .iter()
+        .find(|(_, o)| o.device_path == device_path)
+        .map(|(n, _)| *n)
+        .or_else(|| partition_guid.and_then(|g| find_entry(options, g, loader)))
+}
+
+/// `BootOrder`'s entry numbers (little-endian `u16`s; a stray odd byte is
+/// dropped).
+#[must_use]
+pub fn parse_order(bytes: &[u8]) -> Vec<u16> {
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect()
+}
+
+/// The bytes to store in `BootOrder`.
+#[must_use]
+pub fn encode_order(order: &[u16]) -> Vec<u8> {
+    order.iter().flat_map(|n| n.to_le_bytes()).collect()
+}
+
+/// `order` with `number` first and every other entry after it, in the
+/// order they had. Nothing is removed but a repeat of `number`.
+#[must_use]
+pub fn put_first(order: &[u16], number: u16) -> Vec<u16> {
+    core::iter::once(number)
+        .chain(order.iter().copied().filter(|&n| n != number))
+        .collect()
 }
 
 /// The lowest entry number not in `used`.

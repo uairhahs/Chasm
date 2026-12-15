@@ -20,6 +20,8 @@ pub enum Action {
     Exit,
     /// Show the About screen.
     About,
+    /// Put Chasm first in the firmware's boot order, then show the result.
+    MakeDefault,
     /// Not supported by chasm; never shown.
     Unsupported,
 }
@@ -91,6 +93,7 @@ pub fn action(tool: Tool) -> Action {
         Tool::Firmware => Action::Firmware,
         Tool::Exit => Action::Exit,
         Tool::About => Action::About,
+        Tool::MakeDefault => Action::MakeDefault,
     }
 }
 

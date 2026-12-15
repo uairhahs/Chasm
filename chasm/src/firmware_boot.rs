@@ -12,6 +12,7 @@ use uefi::boot;
 use uefi::fs::FileSystem;
 use uefi::proto::device_path::DevicePath;
 use uefi::proto::device_path::build::{self, DevicePathBuilder};
+use uefi::proto::loaded_image::LoadedImage;
 use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::runtime::{self, VariableAttributes, VariableVendor};
 use uefi::{CString16, Handle, cstr16};
@@ -167,4 +168,139 @@ pub fn encode_created(number: u16, bytes: &[u8]) -> Vec<u8> {
 pub fn decode_created(stored: &[u8]) -> Option<(u16, &[u8])> {
     let number = u16::from_le_bytes(stored.get(0..2)?.try_into().ok()?);
     Some((number, &stored[2..]))
+}
+
+/// What [`make_default`] did: lines for the screen and for chasm.log.
+pub struct Report {
+    pub screen: Vec<String>,
+    pub log: String,
+}
+
+/// The `make_default` tool: put the firmware's entry for Chasm first in
+/// `BootOrder`, creating the entry when there is none and marking it active
+/// when it isn't. Every other entry stays, in the order it had, so the
+/// firmware falls back to the next one if Chasm can't start. Nothing is
+/// deleted.
+pub fn make_default() -> Report {
+    match put_chasm_first() {
+        Ok(done) => {
+            let number = bootnext::var_name(done.number);
+            let order = |o: &[u16]| {
+                o.iter()
+                    .map(|n| format!("{n:04X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let change = if done.before == done.after {
+                "already first".to_string()
+            } else {
+                format!("was {}", order(&done.before))
+            };
+            Report {
+                screen: [
+                    "Chasm is the firmware's default".to_string(),
+                    String::new(),
+                    format!("{number} \"Chasm\" ({}) starts {}", done.how, done.loader),
+                    format!("BootOrder: {} ({change})", order(&done.after)),
+                    String::new(),
+                    "The other entries keep their order, so the next one".to_string(),
+                    "starts if Chasm can't.".to_string(),
+                ]
+                .into(),
+                log: format!(
+                    "{number} ({}) for {}, BootOrder {}, {change}",
+                    done.how,
+                    done.loader,
+                    order(&done.after)
+                ),
+            }
+        }
+        Err(e) => Report {
+            screen: [
+                "Chasm could not make itself the firmware's default".to_string(),
+                String::new(),
+                e.clone(),
+            ]
+            .into(),
+            log: format!("failed: {e}"),
+        },
+    }
+}
+
+struct Done {
+    number: u16,
+    how: &'static str,
+    loader: String,
+    before: Vec<u16>,
+    after: Vec<u16>,
+}
+
+fn put_chasm_first() -> Result<Done, String> {
+    let (volume, loader) = {
+        let image = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
+            .map_err(|e| format!("Chasm's loaded image: {e}"))?;
+        let volume = image.device().ok_or("Chasm's volume is unknown")?;
+        let file = image.file_path().ok_or("Chasm's file path is unknown")?;
+        let loader =
+            bootnext::file_path_text(file.as_bytes()).ok_or("Chasm's file path is unreadable")?;
+        (volume, loader)
+    };
+    let name = CString16::try_from(loader.as_str()).map_err(|_| "bad file path")?;
+    let path = device_path(volume, &name)?;
+    let guid = crate::disks::part_guid(volume);
+    let entries = boot_entries();
+    let before = boot_order()?;
+    let (number, how) =
+        if let Some(n) = bootnext::find_own(&entries, &path, guid.as_deref(), &loader) {
+            match entries.iter().find(|(m, _)| *m == n) {
+                Some((_, option)) if !option.is_active() => {
+                    set(&bootnext::var_name(n), &option.activated().encode())?;
+                    (n, "existing, now active")
+                }
+                _ => (n, "existing"),
+            }
+        } else {
+            let mut used = boot_numbers();
+            used.extend(&before);
+            let n = bootnext::free_number(&used).ok_or("no free Boot#### number")?;
+            set(
+                &bootnext::var_name(n),
+                &LoadOption::new("Chasm", path).encode(),
+            )?;
+            (n, "created")
+        };
+    let after = bootnext::put_first(&before, number);
+    if after != before {
+        set("BootOrder", &bootnext::encode_order(&after))?;
+        // Some firmware takes the write and keeps its own order.
+        let stored = boot_order()?;
+        if stored != after {
+            return Err(format!("the firmware kept BootOrder {stored:04X?} instead"));
+        }
+    }
+    Ok(Done {
+        number,
+        how,
+        loader,
+        before,
+        after,
+    })
+}
+
+/// `BootOrder`; empty when the firmware has none.
+fn boot_order() -> Result<Vec<u16>, String> {
+    match runtime::get_variable_boxed(cstr16!("BootOrder"), &VariableVendor::GLOBAL_VARIABLE) {
+        Ok((bytes, _)) => Ok(bootnext::parse_order(&bytes)),
+        Err(e) if e.status() == uefi::Status::NOT_FOUND => Ok(Vec::new()),
+        Err(e) => Err(format!("cannot read BootOrder: {e}")),
+    }
+}
+
+/// The number of every `Boot####` variable, readable as an entry or not.
+fn boot_numbers() -> Vec<u16> {
+    runtime::variable_keys()
+        .filter_map(Result::ok)
+        .filter(|k| k.vendor == VariableVendor::GLOBAL_VARIABLE)
+        .filter_map(|k| bootnext::parse_var_name(&k.name.to_string()))
+        .collect()
 }

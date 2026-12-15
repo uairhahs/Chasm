@@ -308,6 +308,8 @@ pub enum Tool {
     Shutdown,
     Firmware,
     About,
+    /// Chasm's own: put Chasm first in the firmware's `BootOrder`.
+    MakeDefault,
     Exit,
 }
 
@@ -323,6 +325,7 @@ impl Tool {
             Self::Shutdown => "System Shutdown",
             Self::Firmware => "Firmware Reboot",
             Self::About => "About Chasm",
+            Self::MakeDefault => "Make Chasm the Default",
             Self::Exit => "Exit Chasm",
         }
     }
@@ -338,6 +341,7 @@ impl Tool {
             Self::Shutdown => "func_shutdown",
             Self::Firmware => "func_firmware",
             Self::About => "func_about",
+            Self::MakeDefault => "func_bootorder",
             Self::Exit => "func_exit",
         }
     }
@@ -351,6 +355,7 @@ impl Tool {
             "shutdown" => Self::Shutdown,
             "firmware" => Self::Firmware,
             "about" => Self::About,
+            "make_default" => Self::MakeDefault,
             "exit" => Self::Exit,
             _ => return None,
         })

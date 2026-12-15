@@ -199,3 +199,15 @@ mod resolution {
         assert_eq!(res(""), None);
     }
 }
+
+#[test]
+fn make_default_is_a_tool_with_the_boot_order_icon() {
+    let config = config::parse("showtools about, make_default\n", &mut |_| None);
+    assert_eq!(config.showtools, [Tool::About, Tool::MakeDefault]);
+    assert_eq!(Tool::MakeDefault.icon_name(), "func_bootorder");
+    assert_eq!(Tool::MakeDefault.title(), "Make Chasm the Default");
+    assert_eq!(
+        chasm_core::tools::action(Tool::MakeDefault),
+        chasm_core::tools::Action::MakeDefault
+    );
+}

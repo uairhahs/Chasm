@@ -67,6 +67,9 @@ don't report problems with Chasm to them.
   the emblem and wordmark above the entries.
 - **About screen:** the `about` tool (or `A`) shows Chasm's emblem, version, credits, licence,
   and the firmware and screen it is running on; any key or click goes back.
+- **Make Chasm the default:** the `make_default` tool puts Chasm first in the firmware's boot
+  order from inside UEFI, for firmware that hides its boot entries from the OS. Other entries
+  keep their order as the fallback; none is deleted.
 - **Windows:** started through the firmware (`BootNext`), so the TPM measurements match a native
   boot and BitLocker and attestation see no extra boot application.
 - **Legacy BIOS machines:** its own stage 1 in the MBR and OpenDuet as stage 2 (see NixOS below).

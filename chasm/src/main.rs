@@ -226,9 +226,10 @@ fn show_menu(
                 }
                 match item {
                     Item::Tool(t) if tools[t].0 == Tool::Exit => return Ok(()),
-                    Item::Tool(t) if tools[t].0 == Tool::About => {
+                    Item::Tool(t) if matches!(tools[t].0, Tool::About | Tool::MakeDefault) => {
                         let input = (&mut keys, &mut mice, &mut touch);
-                        about(display.as_mut(), &mut painter, &look, (fs, dir), input);
+                        let shown = (tools[t].0, display.as_mut());
+                        tool_screen(shown, &mut painter, &look, (fs, dir), input);
                         redraw = true;
                         continue;
                     }
@@ -292,19 +293,31 @@ fn about_text(size: (u32, u32)) -> Vec<String> {
     builtin::about_lines(env!("CARGO_PKG_VERSION"), &firmware, &uefi, size)
 }
 
-/// Show the About screen until input closes it (F10 still saves a
-/// screenshot of it). Without a display there is nothing to show.
-fn about(
-    display: Option<&mut screen::Screen>,
+/// The About tool's screen, or `make_default`'s: run it, log the result
+/// (also to the serial line the VM tests wait for) and show it. Either
+/// stays until input closes it (F10 still saves a screenshot of it).
+fn tool_screen(
+    (tool, display): (Tool, Option<&mut screen::Screen>),
     painter: &mut Painter,
     look: &Look,
     (fs, dir): (&mut FileSystem, &str),
     (keys, mice, touch): (&mut KeyLog, &mut Mice, &mut Touch),
 ) {
+    let text = if tool == Tool::MakeDefault {
+        let report = firmware_boot::make_default();
+        println!("chasm: make_default: {}", report.log);
+        keys.notes.push(format!("make_default: {}", report.log));
+        write_log(fs, dir, &diagnostics(display.as_deref(), mice, touch, keys));
+        report.screen
+    } else {
+        display
+            .as_deref()
+            .map_or_else(Vec::new, |d| about_text(d.size()))
+    };
     let Some(display) = display else {
         return;
     };
-    painter.show_about(display, look);
+    painter.show_text(display, look, &text);
     let mut close = menu::AboutClose::default();
     loop {
         let mut events = Vec::new();
@@ -777,10 +790,9 @@ impl Painter {
         }
     }
 
-    /// The About screen, over the whole display. The menu is repainted in
-    /// full afterwards.
-    fn show_about(&mut self, display: &mut screen::Screen, look: &Look) {
-        let text = about_text(display.size());
+    /// The About screen's layout with `text`, over the whole display. The
+    /// menu is repainted in full afterwards.
+    fn show_text(&mut self, display: &mut screen::Screen, look: &Look, text: &[String]) {
         let lines: Vec<&str> = text.iter().map(String::as_str).collect();
         let about = render::About {
             emblem: look.assets.emblem.as_ref(),
@@ -1370,7 +1382,9 @@ fn start(
                     .map_err(|e| format!("cannot set OsIndications: {e}"))?;
                     return reset(ResetType::COLD);
                 }
-                Action::About => return Err("the About screen opens from the menu".into()),
+                Action::About | Action::MakeDefault => {
+                    return Err("this tool runs from the menu".into());
+                }
                 Action::Exit | Action::Unsupported => return Ok(()),
             }
         }

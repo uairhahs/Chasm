@@ -32,6 +32,7 @@ fn every_built_in_image_decodes_at_its_hidpi_size() {
     }
     for name in [
         "func_about",
+        "func_bootorder",
         "func_exit",
         "func_firmware",
         "func_reset",
