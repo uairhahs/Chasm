@@ -20,6 +20,8 @@ let
       ../rust/chasm
       ../rust/chasm-core/Cargo.toml
       ../rust/chasm-core/src
+      ../rust/chasm-snapshots/Cargo.toml
+      ../rust/chasm-snapshots/src
       ../rust/payload
       ../rust/vm/Cargo.toml
       ../rust/vm/src
