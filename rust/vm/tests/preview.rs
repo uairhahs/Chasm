@@ -1,15 +1,36 @@
-//! Not a check: boots the laptop's real config and theme at the laptop's resolution and
-//! saves a screenshot for a person to look at.
-//!   cargo test -p chasm-vm --test preview -- --ignored
-//! Output: target/vm/preview-laptop.ppm
+//! Not checks: boot a real config and theme at 3200x2000 and save screenshots
+//! for a person to look at. Paths come from the environment:
+//! - `CHASM_PREVIEW_CONFIG`: the `config.conf` to boot
+//! - `CHASM_PREVIEW_THEME`: the theme directory (installed as `themes/rectilinear`)
+//! - `CHASM_PREVIEW_REFIND` (optional): a directory laid over `\EFI\refind` (extra icons)
+//!
+//! Run: `cargo test -p chasm-vm --test preview -- --ignored`
+//! Output: `target/vm/preview.ppm`, `target/vm/explore-*.ppm`
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chasm_vm::{Esp, Options, Scratch, Vm, efi};
 
-fn home(rel: &str) -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap()).join(rel)
+fn var(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var(name).unwrap_or_else(|_| panic!("set {name}")))
+}
+
+/// The real config and theme on an ESP, chasm as `\EFI\BOOT\BOOTX64.EFI`:
+/// the theme goes next to it for relative paths and under `\EFI\refind`
+/// for absolute icon paths. `extra` is appended to the config.
+fn real_esp(extra: &str) -> Esp {
+    let config = std::fs::read_to_string(var("CHASM_PREVIEW_CONFIG")).unwrap();
+    let theme = var("CHASM_PREVIEW_THEME");
+    let mut esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", format!("{config}\n{extra}"));
+    esp = add_tree(esp, &theme, "EFI/BOOT/themes/rectilinear");
+    esp = add_tree(esp, &theme, "EFI/refind/themes/rectilinear");
+    if let Ok(refind) = std::env::var("CHASM_PREVIEW_REFIND") {
+        esp = add_tree(esp, Path::new(&refind), "EFI/refind");
+    }
+    esp
 }
 
 /// Add every file under `dir` to the ESP below `at`.
@@ -28,25 +49,9 @@ fn add_tree(mut esp: Esp, dir: &Path, at: &str) -> Esp {
 
 #[test]
 #[ignore = "produces a screenshot for review"]
-fn preview_laptop() {
-    let config = std::fs::read_to_string(home(
-        "Projects/arch-uki/hosts/laptop/esp/EFI/refind/config.conf",
-    ))
-    .unwrap();
-    let theme = home("Projects/rEFInd-rectilinear/rectilinear");
+fn preview() {
     let scratch = Scratch::new("preview");
-    // chasm runs as \EFI\BOOT\BOOTX64.EFI, so the theme goes next to it for the
-    // relative paths and under \EFI\refind for the absolute icon paths.
-    let mut esp = Esp::new().copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm")).file(
-        "EFI/BOOT/config.conf",
-        format!("{config}\ntimeout 0\nresolution 3200 2000\n"),
-    );
-    esp = add_tree(esp, &theme, "EFI/BOOT/themes/rectilinear");
-    esp = add_tree(esp, &theme, "EFI/refind/themes/rectilinear");
-    esp = esp.copy(
-        "EFI/refind/themes/rectilinear/icons/os_cachy_previous.png",
-        &home("Projects/arch-uki/hosts/laptop/esp/EFI/refind/themes/rectilinear/icons/os_cachy_previous.png"),
-    );
+    let esp = real_esp("timeout 0\nresolution 3200 2000\n");
     let options = Options {
         resolution: Some((3200, 2000)),
         ..Options::default()
@@ -61,7 +66,7 @@ fn preview_laptop() {
     std::thread::sleep(Duration::from_secs(3));
     let shot = scratch.path().join("screen.ppm");
     let _ = vm.screenshot(&scratch);
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/vm/preview-laptop.ppm");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/vm/preview.ppm");
     std::fs::copy(&shot, &out).unwrap();
     eprintln!(
         "{}\nsaved {}",
@@ -75,29 +80,12 @@ fn preview_laptop() {
 }
 
 #[test]
-#[ignore = "exploration: mouse on the laptop's config, screenshots for review"]
-fn explore_laptop_mouse() {
-    let config = std::fs::read_to_string(home(
-        "Projects/arch-uki/hosts/laptop/esp/EFI/refind/config.conf",
-    ))
-    .unwrap();
-    let theme = home("Projects/rEFInd-rectilinear/rectilinear");
+#[ignore = "exploration: mouse on a real config, screenshots for review"]
+fn explore_mouse() {
     let scratch = Scratch::new("explore-mouse");
-    let mut esp = Esp::new()
-        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file(
-            "EFI/BOOT/config.conf",
-            format!("{config}\nresolution 3200 2000\n"),
-        )
-        .copy(
-            "EFI/BOOT/drivers_x64/UsbMouseDxe.efi",
-            &chasm_vm::usb_pointer_drivers().join("UsbMouseDxe.efi"),
-        );
-    esp = add_tree(esp, &theme, "EFI/BOOT/themes/rectilinear");
-    esp = add_tree(esp, &theme, "EFI/refind/themes/rectilinear");
-    esp = esp.copy(
-        "EFI/refind/themes/rectilinear/icons/os_cachy_previous.png",
-        &home("Projects/arch-uki/hosts/laptop/esp/EFI/refind/themes/rectilinear/icons/os_cachy_previous.png"),
+    let esp = real_esp("resolution 3200 2000\n").copy(
+        "EFI/BOOT/drivers_x64/UsbMouseDxe.efi",
+        &chasm_vm::usb_pointer_drivers().join("UsbMouseDxe.efi"),
     );
     let options = Options {
         resolution: Some((3200, 2000)),
