@@ -141,7 +141,8 @@ kernels and initrds in `EFI/nixos/`). Chasm shows them as one "NixOS" entry
 with older generations in its submenu, and writes `loader/loader.conf`
 naming the current generation as the default. Options:
 `configurationLimit`, `installAsRemovable`, `defaultSelection`, `theme`,
-`extraConfig`.
+`extraFiles` (files to copy to the ESP, such as a UEFI shell for
+`showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`.
 
 Chasm speaks systemd's Boot Loader Interface, so the usual tools work
 with it: `bootctl status` and `bootctl list` show Chasm and its entries,

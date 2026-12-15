@@ -3,7 +3,7 @@
 # Boot Loader Specification entry, and that kernel's command line is the
 # one Chasm builds (the entry's options, then initrd=).
 self:
-{ lib, ... }:
+{ lib, pkgs, ... }:
 {
   name = "chasm";
 
@@ -18,7 +18,11 @@ self:
       boot.loader.timeout = 1;
       environment.systemPackages = [ pkgs.efibootmgr ];
       environment.etc."machine-id".text = "1234567890abcdef1234567890abcdef\n";
-      specialisation.other.configuration.environment.etc."chasm-specialisation".text = "other\n";
+      boot.loader.chasm.extraFiles."EFI/tools/shellx64.efi" = "${pkgs.edk2-uefi-shell}/shell.efi";
+      specialisation.other.configuration = {
+        environment.etc."chasm-specialisation".text = "other\n";
+        boot.loader.chasm.extraFiles = lib.mkForce { };
+      };
     };
 
   testScript = ''
@@ -31,6 +35,9 @@ self:
         entry = machine.succeed("cat /boot/loader/entries/nixos-generation-1.conf")
         assert "title NixOS" in entry, entry
         assert "sort-key nixos" in entry, entry
+
+    with subtest("extraFiles are copied to the ESP"):
+        machine.succeed("cmp /boot/EFI/tools/shellx64.efi ${pkgs.edk2-uefi-shell}/shell.efi")
 
     with subtest("the firmware has a Chasm boot entry"):
         machine.succeed("efibootmgr | grep -q Chasm")
@@ -71,5 +78,12 @@ self:
         machine.start()
         machine.wait_for_unit("multi-user.target")
         machine.fail("test -e /etc/chasm-specialisation")
+
+    with subtest("a file dropped from extraFiles leaves the ESP"):
+        machine.succeed(
+            "/run/current-system/specialisation/other/bin/switch-to-configuration boot"
+        )
+        machine.fail("test -e /boot/EFI/tools/shellx64.efi")
+        machine.succeed("test -s /boot/EFI/chasm/chasm_x64.efi")
   '';
 }

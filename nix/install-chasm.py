@@ -99,6 +99,26 @@ def register(esp: Path, label: str, loader: str) -> None:
     )
 
 
+def esp_path(esp: Path, relative: str) -> Path:
+    """`relative` under the ESP; refuses absolute paths and `..`."""
+    parts = Path(relative).parts
+    if not parts or Path(relative).is_absolute() or ".." in parts:
+        sys.exit(f"install-chasm: extraFiles path {relative!r} is not inside the ESP")
+    return esp.joinpath(*parts)
+
+
+def install_extra_files(esp: Path, files: dict, manifest: Path) -> None:
+    """Copy extraFiles to the ESP and remove the ones an earlier install
+    copied that are no longer listed (recorded in `manifest`)."""
+    for relative, source in files.items():
+        atomic_copy(Path(source), esp_path(esp, relative))
+    previous = json.loads(manifest.read_text()) if manifest.exists() else []
+    for relative in previous:
+        if relative not in files:
+            esp_path(esp, relative).unlink(missing_ok=True)
+    atomic_write(manifest, json.dumps(sorted(files), indent=1).encode())
+
+
 def main() -> None:
     settings = json.loads(Path(sys.argv[1]).read_text())
     esp = Path(settings["efiSysMountPoint"])
@@ -118,6 +138,8 @@ def main() -> None:
         shutil.copytree(settings["theme"], tmp)
         shutil.rmtree(theme, ignore_errors=True)
         os.replace(tmp, theme)
+
+    install_extra_files(esp, settings.get("extraFiles", {}), chasm_dir / "extra-files.json")
 
     machine_id = None
     if Path("/etc/machine-id").exists():

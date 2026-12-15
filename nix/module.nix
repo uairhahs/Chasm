@@ -24,6 +24,7 @@ let
       theme = if cfg.theme == null then null else "${cfg.theme}";
       config = configText;
       defaultCurrent = cfg.defaultSelection == null;
+      extraFiles = lib.mapAttrs (_: file: "${file}") cfg.extraFiles;
     }
   );
 
@@ -96,6 +97,20 @@ in
       description = ''
         A RefindPlus/rEFInd theme directory with a theme.conf; copied to
         EFI/chasm/themes/nixos and included from config.conf.
+      '';
+    };
+
+    extraFiles = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = { };
+      example = lib.literalExpression ''
+        { "EFI/tools/shellx64.efi" = "''${pkgs.edk2-uefi-shell}/shell.efi"; }
+      '';
+      description = ''
+        Files to copy to the ESP, by path relative to its root, as
+        systemd-boot's extraFiles. A file dropped from this set is removed
+        from the ESP on the next switch. Chasm finds the UEFI shell for
+        `showtools shell` at EFI/tools/shellx64.efi.
       '';
     };
 
