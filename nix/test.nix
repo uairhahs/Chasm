@@ -48,6 +48,19 @@ self:
         assert "nixos-generation-1-specialisation-other.conf" in entries, entries
         machine.succeed("bootctl status 2>&1 | grep -q 'nixos-generation-1.conf'")
 
+    with subtest("the running OS can't create a volatile EFI variable"):
+        # Attributes 0x6: boot-service and runtime access, not non-volatile.
+        # Snapshot boots rely on this (rust/SNAPSHOTS.md).
+        machine.fail(
+            "printf '\\x06\\x00\\x00\\x00x' > "
+            "/sys/firmware/efi/efivars/ChasmProbe-d8f6c1e2-0b7a-4c3e-9a51-6e2f4b8d7c10"
+        )
+        machine.succeed(
+            "printf '\\x07\\x00\\x00\\x00x' > "
+            "/sys/firmware/efi/efivars/ChasmProbe-d8f6c1e2-0b7a-4c3e-9a51-6e2f4b8d7c10"
+        )
+        machine.succeed("chattr -i /sys/firmware/efi/efivars/ChasmProbe-* ; rm /sys/firmware/efi/efivars/ChasmProbe-*")
+
     with subtest("bootctl set-oneshot starts the specialisation once"):
         machine.succeed("bootctl set-oneshot nixos-generation-1-specialisation-other.conf")
         machine.shutdown()

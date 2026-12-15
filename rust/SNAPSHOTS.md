@@ -1,0 +1,100 @@
+# Booting btrfs snapshots from Chasm (design)
+
+A Chasm extension: an OS entry's submenu lists its snapper snapshots, and
+picking one boots that snapshot with a writable overlay in RAM. Built for
+an Arch-based system (CachyOS) that boots signed unified kernel images
+(UKIs) under Secure Boot from manual `menuentry` stanzas; nothing in it is
+tied to one machine.
+
+## The constraints
+
+- **A signed UKI's command line can't be changed.** When Secure Boot is
+  on and a UKI has a `.cmdline` section, systemd-stub ignores any command
+  line the boot manager passes. So Chasm can't boot a snapshot by adding
+  `rootflags=subvol=...`.
+- **A snapshot only boots with the kernel it was taken with.** Its
+  `/usr/lib/modules` (and, with NVIDIA, its userspace driver) match that
+  kernel only.
+- **Snapper snapshots are read-only**, and a desktop doesn't start on a
+  read-only root.
+- **The root may be encrypted**, so Chasm can't read the btrfs volume
+  itself.
+
+## The design
+
+Three parts: an OS-side tool that keeps the ESP in step with snapper,
+Chasm, and an initramfs part.
+
+### 1. `chasm-snapshots sync` (OS side)
+
+A Rust command, run by a snapper plugin (after a snapshot is created or
+deleted) and by a pacman hook (after a kernel or UKI changes). It:
+
+- **Keeps one UKI per kernel version a snapshot needs**: when a snapshot's
+  kernel version (from `/usr/lib/modules/*/pkgbase` in the snapshot) has
+  no kept UKI yet and the installed UKI is that version, it copies the
+  signed UKI to `EFI/Linux/chasm-kept/<kver>.efi`. Copies are shared by
+  every snapshot with that kernel and removed when no snapshot needs them.
+  A snapshot whose kernel has no kept UKI (taken before this was set up)
+  isn't listed.
+- **Writes one Boot Loader Specification entry per bootable snapshot**,
+  `loader/entries/chasm-snapshot-<config>-<number>.conf`:
+
+  ```
+  title CachyOS
+  version Snapshot 42, 2026-12-15 10:02, pre pacman -Syu
+  sort-key cachyos
+  efi /EFI/Linux/chasm-kept/6.18.2-2-cachyos.efi
+  chasm-root-subvol @/.snapshots/42/snapshot
+  ```
+
+  and removes entries for deleted snapshots. Every write is atomic.
+
+### 2. Chasm
+
+- **`snapshots <sort-key>`** inside a `menuentry` attaches the BLS
+  entries with that sort key and a `chasm-root-subvol` line to that
+  entry's submenu, newest first. They are read from the entry's volume
+  whatever `scanfor` says. Elsewhere, entries with `chasm-root-subvol`
+  are never shown as entries of their own.
+- **Starting a snapshot entry** sets the volatile variable
+  `ChasmRootSubvol` (Chasm's vendor GUID, boot-service and runtime access,
+  **not** non-volatile) to the subvolume, measures the value into PCR 12
+  (where systemd-stub measures command-line additions), then starts the
+  kept UKI. Starting anything else deletes the variable.
+
+### 3. The initramfs (dracut module and systemd generator)
+
+`chasm-snapshots generator`, installed in the initramfs by a dracut
+module, runs as a systemd generator. If `ChasmRootSubvol` exists **and is
+volatile**, it replaces `sysroot.mount` with:
+
+1. the snapshot subvolume mounted read-only at `/run/chasm/lower`;
+2. a tmpfs at `/run/chasm/upper`;
+3. an overlay of the two at `/sysroot`.
+
+Without the variable it does nothing, so normal boots are unchanged.
+
+**Why the variable must be volatile:** firmware doesn't let the running OS
+create volatile variables, only boot-time code. A volatile
+`ChasmRootSubvol` was therefore set by Chasm on this boot, not left by an
+earlier one or planted from the OS. EDK2 refuses it (checked in the NixOS
+VM test: `Invalid argument`); each real machine's firmware needs the same
+check before this is relied on.
+
+Once booted, `snapper rollback` makes the snapshot permanent.
+
+## Tests
+
+- Host tests: entry generation, kept-UKI bookkeeping, pruning, the
+  generator's units (from a fake efivars directory).
+- VM (harness): a snapshot entry under `snapshots`; starting it sets the
+  variable (the payload prints it) and starting the main entry clears it.
+- Real hardware: booting a snapshot on the CachyOS machine.
+
+## Not covered
+
+- Snapshots of NixOS: generations already are its rollbacks.
+- Kernels from snapshots taken before the tool was installed.
+- Non-UKI setups (separate kernel and initrd): `rootflags=` would do there,
+  and may be added later.
