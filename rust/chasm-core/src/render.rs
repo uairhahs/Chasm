@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::layout::Layout;
-use crate::menu::Item;
+use crate::menu::{Item, Rect};
 
 /// An RGBA image, 8 bits per channel, straight (not premultiplied) alpha.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,44 +143,106 @@ impl Image {
         })
     }
 
+    /// The whole image as a rectangle.
+    fn bounds(&self) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            w: to_i32(self.width),
+            h: to_i32(self.height),
+        }
+    }
+
     /// Draw `src` stretched to `w` x `h`; no copy when it already has that size
     /// (callers scale assets once per screen size, not every frame).
     pub fn draw_fit(&mut self, src: &Self, x: i32, y: i32, w: u32, h: u32) {
+        let all = self.bounds();
+        self.draw_fit_in(src, x, y, (w, h), all);
+    }
+
+    fn draw_fit_in(&mut self, src: &Self, x: i32, y: i32, (w, h): (u32, u32), clip: Rect) {
         if (src.width, src.height) == (w, h) {
-            self.draw(src, x, y);
+            self.draw_in(src, x, y, clip);
         } else {
-            self.draw(&src.scaled(w, h), x, y);
+            self.draw_in(&src.scaled(w, h), x, y, clip);
         }
     }
 
     /// Draw `src` with its top-left corner at (`x`, `y`), blending by its alpha.
     pub fn draw(&mut self, src: &Self, x: i32, y: i32) {
-        for sy in 0..src.height {
-            for sx in 0..src.width {
-                self.blend(x + to_i32(sx), y + to_i32(sy), src.pixel(sx, sy));
+        let all = self.bounds();
+        self.draw_in(src, x, y, all);
+    }
+
+    /// Draw only the part of `src` (top-left at (`x`, `y`)) inside `clip`.
+    fn draw_in(&mut self, src: &Self, x: i32, y: i32, clip: Rect) {
+        let placed = Rect {
+            x,
+            y,
+            w: to_i32(src.width),
+            h: to_i32(src.height),
+        };
+        let Some(r) = placed
+            .intersect(clip)
+            .and_then(|r| r.intersect(self.bounds()))
+        else {
+            return;
+        };
+        for dy in r.y..r.y + r.h {
+            let srow = (dy - y).unsigned_abs() * src.width;
+            let drow = dy.unsigned_abs() * self.width;
+            for dx in r.x..r.x + r.w {
+                let s = src.pixels[(srow + (dx - x).unsigned_abs()) as usize];
+                let d = &mut self.pixels[(drow + dx.unsigned_abs()) as usize];
+                *d = over(s, *d);
             }
         }
     }
 
-    /// Blend one straight-alpha pixel over (`x`, `y`); outside the image does nothing.
-    fn blend(&mut self, x: i32, y: i32, s: [u8; 4]) {
-        let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
+    /// Fill the part of `rect` inside the image with `rgba`.
+    fn fill(&mut self, rect: Rect, rgba: [u8; 4]) {
+        let Some(r) = rect.intersect(self.bounds()) else {
             return;
         };
-        if x >= self.width || y >= self.height {
-            return;
+        for y in r.y..r.y + r.h {
+            let row = (y.unsigned_abs() * self.width) as usize;
+            let (a, b) = (
+                row + r.x.unsigned_abs() as usize,
+                r.w.unsigned_abs() as usize,
+            );
+            self.pixels[a..a + b].fill(rgba);
         }
-        let d = self.pixel(x, y);
-        let a = u32::from(s[3]);
-        let blended = core::array::from_fn(|c| {
-            if c == 3 {
-                255
-            } else {
-                let v = (u32::from(s[c]) * a + u32::from(d[c]) * (255 - a) + 127) / 255;
-                u8::try_from(v).unwrap_or(u8::MAX)
-            }
-        });
-        self.pixels[(y * self.width + x) as usize] = blended;
+    }
+
+    /// Blend one straight-alpha pixel over (`x`, `y`) if it is inside `clip`.
+    fn blend_in(&mut self, x: i32, y: i32, s: [u8; 4], clip: Rect) {
+        if clip.contains(x, y)
+            && let (Ok(ux), Ok(uy)) = (u32::try_from(x), u32::try_from(y))
+            && ux < self.width
+            && uy < self.height
+        {
+            let d = &mut self.pixels[(uy * self.width + ux) as usize];
+            *d = over(s, *d);
+        }
+    }
+}
+
+/// Straight-alpha `s` over opaque `d`.
+fn over(s: [u8; 4], d: [u8; 4]) -> [u8; 4] {
+    match s[3] {
+        255 => [s[0], s[1], s[2], 255],
+        0 => [d[0], d[1], d[2], 255],
+        a => {
+            let a = u32::from(a);
+            core::array::from_fn(|c| {
+                if c == 3 {
+                    255
+                } else {
+                    let v = (u32::from(s[c]) * a + u32::from(d[c]) * (255 - a) + 127) / 255;
+                    u8::try_from(v).unwrap_or(u8::MAX)
+                }
+            })
+        }
     }
 }
 
@@ -207,8 +269,15 @@ pub struct Theme {
 const FONT_CELLS: u32 = 96;
 
 /// Draw `text` with the font strip `font`, centred on `centre_x`, top at `y`,
-/// in `ink`.
-fn draw_text(fb: &mut Image, font: &Image, text: &str, centre_x: i32, y: i32, ink: [u8; 3]) {
+/// in `ink`, only inside `clip`.
+fn draw_text(
+    fb: &mut Image,
+    font: &Image,
+    text: &str,
+    (centre_x, y): (i32, i32),
+    ink: [u8; 3],
+    clip: Rect,
+) {
     let cell = font.width / FONT_CELLS;
     let chars = u32::try_from(text.chars().count()).unwrap_or(0);
     let mut x = centre_x - to_i32(chars * cell) / 2;
@@ -221,7 +290,12 @@ fn draw_text(fb: &mut Image, font: &Image, text: &str, centre_x: i32, y: i32, in
             for gx in 0..cell {
                 let a = font.pixel(index * cell + gx, gy)[3];
                 if a > 0 {
-                    fb.blend(x + to_i32(gx), y + to_i32(gy), [ink[0], ink[1], ink[2], a]);
+                    fb.blend_in(
+                        x + to_i32(gx),
+                        y + to_i32(gy),
+                        [ink[0], ink[1], ink[2], a],
+                        clip,
+                    );
                 }
             }
         }
@@ -249,16 +323,26 @@ pub struct Scene<'a> {
 
 /// Paint the whole menu into `fb`.
 pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
+    let all = fb.bounds();
+    render_area(fb, layout, theme, scene, all);
+}
+
+/// Paint only `area` of the menu into `fb`: exactly the pixels a full
+/// [`render`] would put there, and nothing outside it.
+pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene, area: Rect) {
+    let Some(clip) = area.intersect(fb.bounds()) else {
+        return;
+    };
     let [r, g, b] = theme.screen_rgb;
-    fb.pixels.fill([r, g, b, 255]);
+    fb.fill(clip, [r, g, b, 255]);
     if let Some(banner) = &theme.banner {
         if theme.banner_fill {
-            let (w, h) = (fb.width, fb.height);
-            fb.draw_fit(banner, 0, 0, w, h);
+            let size = (fb.width, fb.height);
+            fb.draw_fit_in(banner, 0, 0, size, clip);
         } else {
             let x = (to_i32(fb.width) - to_i32(banner.width)) / 2;
             let y = (to_i32(fb.height) - to_i32(banner.height)) / 2;
-            fb.draw(banner, x, y);
+            fb.draw_in(banner, x, y, clip);
         }
     }
     let rows = [
@@ -279,6 +363,9 @@ pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
     ];
     for (tiles, icons, size, selection, entries) in rows {
         for (i, tile) in tiles.iter().enumerate() {
+            if tile.intersect(clip).is_none() {
+                continue;
+            }
             let item = if entries {
                 Item::Entry(i)
             } else {
@@ -287,40 +374,106 @@ pub fn render(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene) {
             if item == scene.selected
                 && let Some(sel) = selection
             {
-                let (w, h) = (
-                    u32::try_from(tile.w).unwrap_or(0),
-                    u32::try_from(tile.h).unwrap_or(0),
-                );
-                fb.draw_fit(sel, tile.x, tile.y, w, h);
+                let wh = (tile.w.unsigned_abs(), tile.h.unsigned_abs());
+                fb.draw_fit_in(sel, tile.x, tile.y, wh, clip);
             }
             if let Some(Some(icon)) = icons.get(i) {
                 let inset = (tile.w - to_i32(size)) / 2;
-                fb.draw_fit(icon, tile.x + inset, tile.y + inset, size, size);
+                fb.draw_fit_in(icon, tile.x + inset, tile.y + inset, (size, size), clip);
             }
         }
     }
-    if let (Some(font), Item::Entry(i)) = (&theme.font, scene.selected)
-        && let Some(title) = scene.titles.get(i)
-    {
-        let ink = ink_for(theme.screen_rgb);
-        draw_text(fb, font, title, to_i32(fb.width) / 2, layout.text_y, ink);
+    let centre = to_i32(fb.width) / 2;
+    let ink = ink_for(theme.screen_rgb);
+    if let (Some(font), Some(title)) = (&theme.font, title(scene)) {
+        draw_text(fb, font, title, (centre, layout.text_y), ink, clip);
     }
     if let (Some(font), Some(secs)) = (&theme.font, scene.countdown) {
-        // RefindPlus: one text line (font height + 2 px margin each side) down.
-        let line = to_i32(font.height) + 4;
         let text = alloc::format!("Automatic Boot in {secs} Seconds");
-        draw_text(
-            fb,
-            font,
-            &text,
-            to_i32(fb.width) / 2,
-            layout.text_y + line,
-            ink_for(theme.screen_rgb),
-        );
+        let y = layout.text_y + line_height(font);
+        draw_text(fb, font, &text, (centre, y), ink, clip);
     }
     if let (Some(pointer), Some((x, y))) = (&theme.pointer, scene.pointer) {
-        fb.draw_fit(pointer, x, y, layout.pointer, layout.pointer);
+        fb.draw_fit_in(pointer, x, y, (layout.pointer, layout.pointer), clip);
     }
+}
+
+/// The selected entry's title, shown on the text line.
+fn title<'a>(scene: &Scene<'a>) -> Option<&'a str> {
+    match scene.selected {
+        Item::Entry(i) => scene.titles.get(i).copied(),
+        Item::Tool(_) => None,
+    }
+}
+
+/// RefindPlus: a text line is the font height plus a 2 px margin each side.
+fn line_height(font: &Image) -> i32 {
+    to_i32(font.height) + 4
+}
+
+/// The areas that differ between `before` and `after` on a screen `width`
+/// pixels wide: the tiles whose selection changed, the text lines if the
+/// title or countdown changed, and the pointer squares if it moved.
+/// Repainting them with [`render_area`] equals a full redraw of `after`.
+#[must_use]
+pub fn changed_areas(
+    width: u32,
+    layout: &Layout,
+    theme: &Theme,
+    before: &Scene,
+    after: &Scene,
+) -> Vec<Rect> {
+    let tile = |item: Item| match item {
+        Item::Entry(i) => layout.entries.get(i).copied(),
+        Item::Tool(i) => layout.tools.get(i).copied(),
+    };
+    let mut areas = Vec::new();
+    if before.selected != after.selected {
+        areas.extend(tile(before.selected));
+        areas.extend(tile(after.selected));
+    }
+    if let Some(font) = &theme.font
+        && (title(before) != title(after) || before.countdown != after.countdown)
+    {
+        // Title line and countdown line.
+        areas.push(Rect {
+            x: 0,
+            y: layout.text_y,
+            w: to_i32(width),
+            h: line_height(font) + to_i32(font.height),
+        });
+    }
+    if before.pointer != after.pointer {
+        let size = to_i32(layout.pointer);
+        let square = |(x, y)| Rect {
+            x,
+            y,
+            w: size,
+            h: size,
+        };
+        areas.extend(before.pointer.map(square));
+        areas.extend(after.pointer.map(square));
+    }
+    areas
+}
+
+/// The `area` of `frame` (rendered without the pointer) with the pointer
+/// (image, position, size) drawn over it where they overlap: what to show
+/// there. Returns the area's top-left corner and pixels, clipped to the
+/// frame; `None` if none of it is on screen.
+#[must_use]
+pub fn compose(
+    frame: &Image,
+    area: Rect,
+    pointer: Option<(&Image, (i32, i32), u32)>,
+) -> Option<(i32, i32, Image)> {
+    let area = area.intersect(frame.bounds())?;
+    let mut shown = frame.region(area.x, area.y, area.w.unsigned_abs(), area.h.unsigned_abs())?;
+    if let Some((image, (x, y), size)) = pointer {
+        let all = shown.bounds();
+        shown.draw_fit_in(image, x - area.x, y - area.y, (size, size), all);
+    }
+    Some((area.x, area.y, shown))
 }
 
 fn to_i32(n: u32) -> i32 {
@@ -338,7 +491,12 @@ pub fn pointer_patch(
     at: (i32, i32),
     size: u32,
 ) -> Option<(i32, i32, Image)> {
-    let mut patch = base.region(at.0, at.1, size, size)?;
-    patch.draw_fit(pointer, 0, 0, size, size);
-    Some((at.0, at.1, patch))
+    let square = to_i32(size);
+    let area = Rect {
+        x: at.0,
+        y: at.1,
+        w: square,
+        h: square,
+    };
+    compose(base, area, Some((pointer, at, size)))
 }

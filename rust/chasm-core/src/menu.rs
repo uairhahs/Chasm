@@ -12,6 +12,29 @@ pub struct Rect {
     pub h: i32,
 }
 
+impl Rect {
+    /// The overlap of two rectangles; `None` if they do not overlap.
+    #[must_use]
+    pub fn intersect(self, other: Rect) -> Option<Rect> {
+        let x0 = self.x.max(other.x);
+        let y0 = self.y.max(other.y);
+        let x1 = (self.x + self.w).min(other.x + other.w);
+        let y1 = (self.y + self.h).min(other.y + other.h);
+        (x1 > x0 && y1 > y0).then_some(Rect {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        })
+    }
+
+    /// Whether (`x`, `y`) is inside.
+    #[must_use]
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+}
+
 /// Something the menu can select and start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
@@ -205,6 +228,23 @@ impl Menu {
             .iter()
             .find(|(r, _)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
             .map(|&(_, item)| item)
+    }
+
+    /// One poll of the main loop: the `input` read this poll, then `ms` of
+    /// time passing. Time always passes, input or not: some firmware mouse
+    /// drivers report on every poll even when nothing happened, and a loop
+    /// that only counts time on quiet polls then never counts down.
+    /// The first `Start` wins; otherwise `Redraw` if anything changed.
+    pub fn poll(&mut self, input: &[Event], ms: u32) -> Outcome {
+        let mut outcome = Outcome::Wait;
+        for &event in input.iter().chain(&[Event::Tick { ms }]) {
+            match self.handle(event) {
+                start @ Outcome::Start(_) => return start,
+                Outcome::Redraw => outcome = Outcome::Redraw,
+                Outcome::Wait => {}
+            }
+        }
+        outcome
     }
 
     /// Handle one event.

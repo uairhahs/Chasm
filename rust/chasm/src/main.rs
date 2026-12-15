@@ -11,13 +11,15 @@ mod theme;
 
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
 
 use chasm_core::config::{self, Config, Tool};
 use chasm_core::layout::{Layout, layout};
 use chasm_core::menu::{
-    self, AbsoluteRange, Event, Item, Key, Menu, Motion, Outcome, PointerReport, previous_boot,
+    self, AbsoluteRange, Event, Item, Key, Menu, Motion, Outcome, PointerReport, Rect,
+    previous_boot,
 };
 use chasm_core::render::{self, Image, Scene};
 use chasm_core::tools::{self, Action};
@@ -37,7 +39,8 @@ use uefi::runtime::{self, ResetType, VariableAttributes, VariableVendor};
 use uefi::{CString16, cstr16, system};
 
 /// How often input is polled; also the countdown's tick.
-const POLL: Duration = Duration::from_millis(10);
+const POLL_MS: u32 = 10;
+const POLL: Duration = Duration::from_millis(POLL_MS as u64);
 
 #[entry]
 fn main() -> Status {
@@ -122,29 +125,24 @@ fn run() -> Result<(), String> {
         }
         mice.poll(&mut events);
         touch.poll(&mut events);
-        if events.is_empty() {
-            boot::stall(POLL);
-            events.push(Event::Tick { ms: 10 });
-        }
-        for event in events {
-            match menu.handle(event) {
-                Outcome::Start(item) => {
-                    if let (Item::Entry(i), false) = (item, config.use_nvram) {
-                        remember(&mut fs, &vars, titles[i]);
-                    }
-                    if let Item::Tool(t) = item
-                        && tools[t].0 == Tool::Exit
-                    {
-                        return Ok(());
-                    }
-                    if let Err(e) = start(&mut fs, &config, &tools, item) {
-                        println!("chasm: {e}");
-                    }
-                    redraw = true;
+        boot::stall(POLL);
+        match menu.poll(&events, POLL_MS) {
+            Outcome::Start(item) => {
+                if let (Item::Entry(i), false) = (item, config.use_nvram) {
+                    remember(&mut fs, &vars, titles[i]);
                 }
-                Outcome::Redraw => redraw = true,
-                Outcome::Wait => {}
+                if let Item::Tool(t) = item
+                    && tools[t].0 == Tool::Exit
+                {
+                    return Ok(());
+                }
+                if let Err(e) = start(&mut fs, &config, &tools, item) {
+                    println!("chasm: {e}");
+                }
+                redraw = true;
             }
+            Outcome::Redraw => redraw = true,
+            Outcome::Wait => {}
         }
     }
 }
@@ -191,9 +189,10 @@ impl Mice {
     }
 }
 
-/// Draws the menu: the frame is rendered without the pointer and the
-/// pointer is patched on top, so moving it repaints two small squares
-/// instead of the whole screen.
+/// Draws the menu. The frame is kept without the pointer; a change repaints
+/// only the areas that differ (tiles, text lines, pointer squares) and shows
+/// each with the pointer composited in, so the pointer never flickers and a
+/// hover at 3200x2000 does not resend the whole screen.
 struct Painter {
     frame: Image,
     /// Selection and countdown the frame shows.
@@ -211,36 +210,56 @@ impl Painter {
         assets: &theme::Assets,
         geometry: &Layout,
     ) {
+        let scene = |(selected, countdown): (Item, Option<u32>)| Scene {
+            titles,
+            icons: &assets.icons,
+            tool_icons: &assets.tool_icons,
+            selected,
+            countdown,
+            pointer: None,
+        };
         let key = (menu.selected(), menu.countdown());
-        if self.drawn != Some(key) {
-            let scene = Scene {
-                titles,
-                icons: &assets.icons,
-                tool_icons: &assets.tool_icons,
-                selected: key.0,
-                countdown: key.1,
-                pointer: None,
+        let theme = &assets.theme;
+        let mut areas = match self.drawn {
+            None => vec![Rect {
+                x: 0,
+                y: 0,
+                w: i32::try_from(self.frame.width()).unwrap_or(0),
+                h: i32::try_from(self.frame.height()).unwrap_or(0),
+            }],
+            Some(old) if old != key => render::changed_areas(
+                self.frame.width(),
+                geometry,
+                theme,
+                &scene(old),
+                &scene(key),
+            ),
+            Some(_) => Vec::new(),
+        };
+        for &area in &areas {
+            render::render_area(&mut self.frame, geometry, theme, &scene(key), area);
+        }
+        self.drawn = Some(key);
+        if pointer != self.shown_pointer {
+            let side = i32::try_from(geometry.pointer).unwrap_or(0);
+            let square = |(x, y)| Rect {
+                x,
+                y,
+                w: side,
+                h: side,
             };
-            render::render(&mut self.frame, geometry, &assets.theme, &scene);
-            display.show(&self.frame);
-            self.drawn = Some(key);
-            self.shown_pointer = None;
+            areas.extend(self.shown_pointer.map(square));
+            areas.extend(pointer.map(square));
+            self.shown_pointer = pointer;
         }
-        if pointer == self.shown_pointer {
-            return;
+        let shown = pointer
+            .zip(theme.pointer.as_ref())
+            .map(|(at, image)| (image, at, geometry.pointer));
+        for area in areas {
+            if let Some((x, y, image)) = render::compose(&self.frame, area, shown) {
+                display.show_at(&image, x, y);
+            }
         }
-        let size = geometry.pointer;
-        if let Some((x, y)) = self.shown_pointer
-            && let Some(old) = self.frame.region(x, y, size, size)
-        {
-            display.show_at(&old, x, y);
-        }
-        if let (Some(at), Some(image)) = (pointer, assets.theme.pointer.as_ref())
-            && let Some((x, y, patch)) = render::pointer_patch(&self.frame, image, at, size)
-        {
-            display.show_at(&patch, x, y);
-        }
-        self.shown_pointer = pointer;
     }
 }
 

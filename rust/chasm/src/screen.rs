@@ -1,4 +1,4 @@
-//! The firmware's graphics output: one framebuffer, blitted whole.
+//! The firmware's graphics output: images blitted to screen positions.
 
 use alloc::vec::Vec;
 
@@ -45,11 +45,6 @@ impl Screen {
     pub fn size(&self) -> (u32, u32) {
         let (w, h) = self.gop.current_mode_info().resolution();
         (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0))
-    }
-
-    /// Copy `frame` (which must be the screen's size) to the display.
-    pub fn show(&mut self, frame: &Image) {
-        self.show_at(frame, 0, 0);
     }
 
     /// Copy `image` to the display with its top-left corner at (`x`, `y`).

@@ -413,3 +413,43 @@ mod absolute {
         assert_eq!(absolute_to_screen((0, 5), r, (1920, 1080)), None);
     }
 }
+
+mod poll {
+    use super::*;
+
+    /// Three docked receivers, each reporting nothing new on every poll:
+    /// what the laptop's firmware mouse driver hands over.
+    const RECEIVERS: [Event; 3] = [Event::Pointer(IDLE); 3];
+
+    #[test]
+    fn time_passes_even_when_every_poll_has_input() {
+        let mut m = menu(2);
+        let started = (1..=200).find_map(|n| match m.poll(&RECEIVERS, 10) {
+            Outcome::Start(item) => Some((n, item)),
+            _ => None,
+        });
+        assert_eq!(started, Some((200, Item::Entry(0))));
+    }
+
+    #[test]
+    fn a_poll_with_movement_redraws() {
+        let mut m = menu(2);
+        assert_eq!(m.poll(&[report(5, 0, false)], 10), Outcome::Redraw);
+    }
+
+    #[test]
+    fn a_poll_with_nothing_new_and_no_visible_change_waits() {
+        let mut m = menu(2);
+        assert_eq!(m.poll(&RECEIVERS, 10), Outcome::Wait);
+    }
+
+    #[test]
+    fn a_start_from_input_comes_before_the_tick() {
+        let mut m = menu(2);
+        m.poll(&[Event::Key(Key::Right)], 10);
+        assert_eq!(
+            m.poll(&[Event::Key(Key::Enter)], 10),
+            Outcome::Start(Item::Entry(1))
+        );
+    }
+}

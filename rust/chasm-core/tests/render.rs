@@ -270,3 +270,186 @@ mod pointer_patch {
         assert_eq!(region.pixel(15, 15), base.pixel(115, 65));
     }
 }
+
+/// Seam: repainting only what changed. Repainting the areas
+/// `changed_areas` names must give exactly a full redraw's pixels.
+mod repaint {
+    use super::*;
+    use chasm_core::layout::Layout;
+    use chasm_core::menu::Rect;
+    use chasm_core::render::{changed_areas, compose, render_area};
+
+    const SIZE: (u32, u32) = (1280, 800);
+
+    /// Everything translucent over a gradient, so a wrongly restored or
+    /// twice-blended pixel shows up as a different colour.
+    fn rich_theme() -> Theme {
+        let mut banner = Image::solid(SIZE.0, SIZE.1, [0, 0, 0, 255]);
+        for y in 0..SIZE.1 {
+            for x in 0..SIZE.0 {
+                let c = |n: u32| u8::try_from(n % 256).unwrap();
+                banner.set_pixel(x, y, [c(x), c(y), c(x + y), 255]);
+            }
+        }
+        // Font: 3 px high cells of 2 px; each glyph's ink depends on its
+        // cell, so different digits look different.
+        let mut font = Image::solid(192, 3, [0, 0, 0, 0]);
+        for cell in 0..96 {
+            font.set_pixel(cell * 2, cell % 3, [0, 0, 0, 200]);
+            if cell % 2 == 1 {
+                font.set_pixel(cell * 2 + 1, (cell + 1) % 3, [0, 0, 0, 200]);
+            }
+        }
+        Theme {
+            banner: Some(banner),
+            banner_fill: true,
+            selection_big: Some(Image::solid(8, 8, [255, 0, 0, 128])),
+            selection_small: Some(Image::solid(8, 8, [0, 0, 255, 128])),
+            font: Some(font),
+            pointer: Some(Image::solid(16, 16, [255, 255, 0, 160])),
+            ..theme()
+        }
+    }
+
+    fn geometry() -> Layout {
+        layout(
+            (
+                i32::try_from(SIZE.0).unwrap(),
+                i32::try_from(SIZE.1).unwrap(),
+            ),
+            3,
+            2,
+            None,
+        )
+    }
+
+    fn full(theme: &Theme, scene: &Scene) -> Image {
+        let mut fb = Image::solid(SIZE.0, SIZE.1, [0, 0, 0, 255]);
+        render(&mut fb, &geometry(), theme, scene);
+        fb
+    }
+
+    fn icons() -> [Option<Image>; 3] {
+        core::array::from_fn(|_| Some(Image::solid(64, 64, [0, 255, 0, 100])))
+    }
+
+    fn tool_icons() -> [Option<Image>; 2] {
+        core::array::from_fn(|_| Some(Image::solid(24, 24, [255, 0, 255, 100])))
+    }
+
+    fn assert_same(got: &Image, want: &Image) {
+        let diff = (0..want.height())
+            .flat_map(|y| (0..want.width()).map(move |x| (x, y)))
+            .find(|&(x, y)| got.pixel(x, y) != want.pixel(x, y));
+        if let Some((x, y)) = diff {
+            panic!(
+                "first difference at ({x}, {y}): {:?} != {:?}",
+                got.pixel(x, y),
+                want.pixel(x, y)
+            );
+        }
+    }
+
+    /// Repaint `before` into `after` area by area; returns the areas.
+    fn repaint(theme: &Theme, before: &Scene, after: &Scene) -> Vec<Rect> {
+        let mut fb = full(theme, before);
+        let areas = changed_areas(SIZE.0, &geometry(), theme, before, after);
+        for &area in &areas {
+            render_area(&mut fb, &geometry(), theme, after, area);
+        }
+        assert_same(&fb, &full(theme, after));
+        areas
+    }
+
+    fn scene<'a>(icons: &'a [Option<Image>], tools: &'a [Option<Image>]) -> Scene<'a> {
+        Scene {
+            titles: &["CachyOS", "Windows", "Previous"],
+            icons,
+            tool_icons: tools,
+            selected: Item::Entry(0),
+            countdown: Some(3),
+            pointer: None,
+        }
+    }
+
+    #[test]
+    fn hovering_another_entry_repaints_a_small_part_of_the_screen() {
+        let (i, t) = (icons(), tool_icons());
+        let before = scene(&i, &t);
+        let after = Scene {
+            selected: Item::Entry(1),
+            countdown: None,
+            ..before
+        };
+        let areas = repaint(&rich_theme(), &before, &after);
+        let painted: i64 = areas.iter().map(|a| i64::from(a.w) * i64::from(a.h)).sum();
+        let screen = i64::from(SIZE.0) * i64::from(SIZE.1);
+        assert!(painted * 10 < screen, "{painted} of {screen} pixels");
+    }
+
+    #[test]
+    fn a_countdown_step_matches_a_full_redraw() {
+        let (i, t) = (icons(), tool_icons());
+        let before = scene(&i, &t);
+        let after = Scene {
+            countdown: Some(2),
+            ..before
+        };
+        repaint(&rich_theme(), &before, &after);
+    }
+
+    #[test]
+    fn moving_from_an_entry_to_a_tool_matches_a_full_redraw() {
+        let (i, t) = (icons(), tool_icons());
+        let before = Scene {
+            selected: Item::Entry(2),
+            countdown: None,
+            ..scene(&i, &t)
+        };
+        let after = Scene {
+            selected: Item::Tool(1),
+            ..before
+        };
+        repaint(&rich_theme(), &before, &after);
+    }
+
+    #[test]
+    fn nothing_changed_repaints_nothing() {
+        let (i, t) = (icons(), tool_icons());
+        let s = scene(&i, &t);
+        assert_eq!(
+            changed_areas(SIZE.0, &geometry(), &rich_theme(), &s, &s),
+            []
+        );
+    }
+
+    #[test]
+    fn a_composed_area_shows_the_pointer_where_it_overlaps() {
+        // The pointer (96..104) straddles the area's corner (100): only the overlap is drawn.
+        let theme = rich_theme();
+        let (i, t) = (icons(), tool_icons());
+        let s = scene(&i, &t);
+        let frame = full(&theme, &s);
+        let with_pointer = full(
+            &theme,
+            &Scene {
+                pointer: Some((96, 96)),
+                ..s
+            },
+        );
+        let area = Rect {
+            x: 100,
+            y: 100,
+            w: 50,
+            h: 40,
+        };
+        let pointer = theme.pointer.as_ref().unwrap();
+        let size = geometry().pointer; // 8 px at 1280x800
+        assert_eq!(size, 8);
+        let (x, y, shown) = compose(&frame, area, Some((pointer, (96, 96), size))).unwrap();
+        assert_eq!((x, y, shown.width(), shown.height()), (100, 100, 50, 40));
+        assert_same(&shown, &with_pointer.region(100, 100, 50, 40).unwrap());
+        let (_, _, plain) = compose(&frame, area, None).unwrap();
+        assert_same(&plain, &frame.region(100, 100, 50, 40).unwrap());
+    }
+}
