@@ -94,9 +94,17 @@ Once booted, `snapper rollback` makes the snapshot permanent.
 - [x] `chasm-snapshots generator` (installed as
       `chasm-snapshots-generator`) and its dracut module; host tests for
       the units
-- [ ] Packaging for Arch (a PKGBUILD) and installing it on the CachyOS
-      machine; its menuentry gets `snapshots <sort_key>`
-- [ ] The generator in a real initramfs (VM: an Arch image with snapper)
+- [x] Packaging for Arch: `chasm-snapshots/packaging/arch/PKGBUILD`
+      (`CHASM_REF=branch=dev makepkg -si` builds another branch); the
+      snapper plugin is installed as `50-chasm-snapshots`, because snapper
+      only runs plugins whose names start with digits
+- [x] The generator in a real initramfs: `vm/arch/run.sh` builds the
+      package on an Arch cloud image laid out like the CachyOS machines
+      (root in `@`, `@snapshots`, a dracut + ukify UKI), takes a snapshot,
+      boots it from Chasm's submenu onto a writable overlay, then checks
+      the next boot is the normal system
+- [ ] Installing it on the CachyOS machines; their menuentry gets
+      `snapshots <sort_key>`
 - [ ] The firmware check on real hardware: the OS can't create a volatile
       variable
 - [ ] A snapshot booted on real hardware
@@ -107,6 +115,10 @@ Once booted, `snapper rollback` makes the snapshot permanent.
   generator's units (from a fake efivars directory).
 - VM (harness): a snapshot entry under `snapshots`; starting it sets the
   variable (the payload prints it) and starting the main entry clears it.
+- Arch VM (`vm/arch/run.sh`, by hand, not in CI: it downloads the Arch
+  cloud image and packages and takes about ten minutes): the package,
+  snapper plugin, dracut module and generator on a real Arch system,
+  through a snapshot boot and back.
 - Real hardware: booting a snapshot on the CachyOS machine.
 
 ## Not covered
