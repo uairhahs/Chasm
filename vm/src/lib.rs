@@ -102,6 +102,10 @@ pub fn refindplus() -> PathBuf {
 
 /// Firmware from the QEMU package: OVMF code (plain or Secure Boot) and a vars template.
 fn firmware(file: &str) -> PathBuf {
+    // Another QEMU's share/qemu, to try its edk2 builds with this QEMU.
+    if let Some(dir) = std::env::var_os("CHASM_VM_FIRMWARE_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir).join(file);
+    }
     let qemu = which("qemu-system-x86_64");
     let share = qemu.parent().unwrap().parent().unwrap().join("share/qemu");
     share.join(file)
@@ -548,6 +552,14 @@ impl Vm {
         if options.usb_tablet {
             cmd.args(["-device", "usb-tablet,bus=xhci.0"]);
         }
+        // The firmware's own debug log, for a boot that hangs before it
+        // prints anything on the serial console.
+        cmd.arg("-debugcon")
+            .arg(format!(
+                "file:{}",
+                scratch.path().join("firmware.log").display()
+            ))
+            .args(["-global", "isa-debugcon.iobase=0x402"]);
         let tpm = options.tpm.then(|| software_tpm(scratch, &mut cmd));
         let mut child = cmd.spawn().expect("start qemu");
         let serial = Arc::new(Mutex::new(String::new()));
@@ -703,6 +715,11 @@ fn software_tpm(scratch: &Scratch, qemu: &mut Command) -> Child {
         .arg(format!("dir={}", state.display()))
         .arg("--ctrl")
         .arg(format!("type=unixio,path={}", socket.display()))
+        .arg("--log")
+        .arg(format!(
+            "level=20,file={}",
+            scratch.path().join("swtpm.log").display()
+        ))
         .stdout(Stdio::null())
         .spawn()
         .expect("start swtpm");
