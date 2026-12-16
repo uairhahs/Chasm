@@ -9,6 +9,37 @@ pub const VARIABLE: &str =
 
 const NON_VOLATILE: u32 = 0x1;
 
+/// An efivarfs variable's contents (4 attribute bytes, then the value),
+/// or `None` if it doesn't exist.
+///
+/// Some firmware (Insyde, seen on a Legion Go 2) lists only a few
+/// variables to Linux, so efivarfs has no file for most of them, Chasm's
+/// included. Opening the missing file read-write creates an in-memory
+/// entry (nothing is written to the firmware), and reading through that
+/// descriptor asks the firmware for the variable by name.
+#[must_use]
+pub fn read_variable(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+                .ok()?;
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).ok()?;
+            data
+        }
+        Err(_) => return None,
+    };
+    // Attributes and at least one byte of value.
+    (data.len() > 4).then_some(data)
+}
+
 /// Where the dracut module installs this program in the initramfs.
 pub const EXE: &str = "/usr/bin/chasm-snapshots";
 

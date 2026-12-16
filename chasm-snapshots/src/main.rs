@@ -63,7 +63,7 @@ fn run_sync(conf_path: &str) -> Result<(), String> {
 }
 
 fn run_generator(early: &str) -> Result<(), String> {
-    let var = std::fs::read(generator::VARIABLE).ok();
+    let var = generator::read_variable(Path::new(generator::VARIABLE));
     let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
     let Some(units) = generator::units(var.as_deref(), &cmdline) else {
         return Ok(());
