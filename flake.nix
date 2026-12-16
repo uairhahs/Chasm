@@ -46,6 +46,7 @@
         nixos-bios = pkgs.testers.runNixOSTest (import ./nix/test-bios.nix self);
         nixos-assessment = pkgs.testers.runNixOSTest (import ./nix/test-assessment.nix self);
         nixos-secure-boot = pkgs.testers.runNixOSTest (import ./nix/test-secure-boot.nix self);
+        nixos-rollback = pkgs.testers.runNixOSTest (import ./nix/test-rollback.nix self);
       };
 
       formatter.${system} = pkgs.nixfmt-tree;

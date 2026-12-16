@@ -346,8 +346,12 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       `auto-reboot-to-firmware-setup`, `auto-reboot`, `auto-poweroff`.
       An older generation named as the default is swapped onto its
       entry, so the submenu still lists every generation
-- [ ] `LoaderTimeInitUSec`/`LoaderTimeExecUSec` (`systemd-analyze` boot
-      loader time), `LoaderEntryRebootReason`, `LoaderSystemToken`
+- [x] `LoaderTimeInitUSec`/`LoaderTimeExecUSec`: microseconds since reset
+      when Chasm starts and just before it starts a loader, from the CPU's
+      timestamp counter calibrated against the firmware's stall, so
+      `systemd-analyze` shows firmware and loader time
+      (`vm/tests/loader_interface.rs`, `nix/test.nix`)
+- [ ] `LoaderEntryRebootReason`, `LoaderSystemToken`
 - [x] A NixOS module in a flake in this repo (`boot.loader.chasm`, using
       NixOS's `boot.loader.external`, `nix/`): installs Chasm and its
       config (and a theme) and writes an entry per generation and
@@ -368,7 +372,8 @@ set-oneshot` boots a specialisation once, then the current
       generation again (the module writes it to `loader.conf`)
 - [x] VM test (harness): an older generation started as a one-shot or
       default (`vm/tests/loader_interface.rs`)
-- [ ] NixOS VM test with two real generations: rolling back from the
-      submenu
+- [x] NixOS VM test with two real generations: the newest starts by
+      default, the older one starts once from the entry's submenu, then
+      the newest again (`nix/test-rollback.nix`)
 - [ ] Filesystem snapshots (btrfs/snapper) as submenu entries: a Chasm
       extension still to design
