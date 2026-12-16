@@ -6,14 +6,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/uairhahs/chasm/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/uairhahs/chasm/ci.yml?branch=main&amp;label=CI&amp;style=flat-square"></a>
+  <a href="https://github.com/uairhahs/chasm/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/uairhahs/chasm/ci.yml?branch=dev&amp;label=CI%20(dev)&amp;style=flat-square"></a>
   <a href="https://github.com/uairhahs/chasm/tags"><img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-A88BFA?style=flat-square"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 2024 edition" src="https://img.shields.io/badge/rust-2024%20edition-2A2433?style=flat-square&amp;logo=rust&amp;logoColor=white"></a>
+  <a href="#layout"><img alt="chasm-core: unsafe forbidden" src="https://img.shields.io/badge/chasm--core-unsafe%20forbidden-2A2433?style=flat-square"></a>
+  <a href="#nixos"><img alt="Secure Boot through shim" src="https://img.shields.io/badge/Secure%20Boot-shim%20%2B%20MOK-7C5CF0?style=flat-square"></a>
   <a href="#what-it-does"><img alt="x86_64 UEFI and BIOS" src="https://img.shields.io/badge/x86__64-UEFI%20%7C%20BIOS-7C5CF0?style=flat-square"></a>
   <a href="COMPATIBILITY.md"><img alt="Reads rEFInd and RefindPlus configs" src="https://img.shields.io/badge/reads-rEFInd%20%7C%20RefindPlus%20configs-2A2433?style=flat-square"></a>
+  <a href="#btrfs-snapshots"><img alt="btrfs snapshots: Arch package" src="https://img.shields.io/badge/btrfs%20snapshots-Arch%20package-1793D1?style=flat-square&amp;logo=archlinux&amp;logoColor=white"></a>
   <a href="#nixos"><img alt="NixOS module" src="https://img.shields.io/badge/NixOS-module-5277C3?style=flat-square&amp;logo=nixos&amp;logoColor=white"></a>
   <a href="LICENSE.txt"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-8F86A0?style=flat-square"></a>
-  <a href="https://github.com/uairhahs/chasm/commits/chasm"><img alt="Last commit" src="https://img.shields.io/github/last-commit/uairhahs/chasm/chasm?style=flat-square&amp;color=8F86A0"></a>
+  <a href="https://github.com/uairhahs/chasm/commits/dev"><img alt="Last commit" src="https://img.shields.io/github/last-commit/uairhahs/chasm/dev?style=flat-square&amp;color=8F86A0"></a>
 </p>
 
 <p align="center">
@@ -21,6 +24,7 @@
   <a href="#build">Build</a> ·
   <a href="#install">Install</a> ·
   <a href="#nixos">NixOS</a> ·
+  <a href="#btrfs-snapshots">Snapshots</a> ·
   <a href="COMPATIBILITY.md">Compatibility</a> ·
   <a href="FORK.md">Why the fork</a> ·
   <a href="CREDITS.md">Credits</a>
@@ -74,9 +78,13 @@ don't report problems with Chasm to them.
   boot and BitLocker and attestation see no extra boot application.
 - **Legacy BIOS machines:** its own stage 1 in the MBR and OpenDuet as stage 2 (see NixOS below).
 - **NixOS and systemd:** a NixOS module, systemd's Boot Loader Interface (`bootctl`,
-  `systemctl reboot --boot-loader-entry=`), and automatic boot assessment: an entry with a boot
-  counter (`+3`) that never comes up healthy is passed over for the one before it.
-- **Every rEFInd/RefindPlus token is accepted.** What Chasm doesn't do is written to `chasm.log`
+  `systemctl reboot --boot-loader-entry=`, and `systemd-analyze` showing firmware and loader
+  time), and automatic boot assessment: an entry with a boot counter (`+3`) that never comes up
+  healthy is passed over for the one before it.
+- **Btrfs snapshots:** an entry's submenu can list its snapper snapshots; picking one boots it
+  on a writable overlay in RAM, even from a signed UKI (see [below](#btrfs-snapshots)).
+- **Every rEFInd/RefindPlus token is accepted**, and every alias (`don't_scan_dirs`,
+  `text_renderer`, ...) works like its main name. What Chasm doesn't do is written to `chasm.log`
   and never stops the menu or a boot. [`COMPATIBILITY.md`](COMPATIBILITY.md) lists what is done,
   what isn't, and where Chasm differs on purpose.
 
@@ -92,8 +100,9 @@ don't report problems with Chasm to them.
 - No text is printed over the menu; firmware consoles may draw it over the graphics. Instead,
   `chasm.log` is written next to Chasm before each start: graphics outputs and modes, screen
   updates, pointer reports per poll, special keys, what stopped the countdown, screenshots.
-- F10 saves a screenshot read back from the screen as `screenshot_NNN.bmp` next to Chasm; a camera
-  icon shows in the top-right corner for 1.5 s.
+- F10 saves a screenshot read back from the screen as a PNG, `screenshot_NNN.png`, next to Chasm
+  (about 200 KB for a 3200x2000 menu, where rEFInd's BMPs take 19 MB); a camera icon shows in the
+  top-right corner for 1.5 s.
 - Tools whose program isn't installed are hidden.
 - `volume UUID <guid>` matches the GUID (RefindPlus reads the word `UUID` and falls back to its own
   volume). See [`COMPATIBILITY.md`](COMPATIBILITY.md) and [`PLAN.md`](PLAN.md) for the rest.
@@ -129,7 +138,8 @@ test under load):
 nix shell .#vm-qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool -c cargo test -p chasm-vm
 ```
 
-`nix flake check` adds the NixOS VM tests.
+`nix flake check` adds the NixOS VM tests. `vm/arch/run.sh` (by hand; it downloads the Arch
+cloud image and takes about ten minutes) tests snapshot boots end to end on a real Arch system.
 
 Lints: `cargo clippy` (pedantic, `-D warnings`) with `--all-targets` for the host crates, and with
 `--target x86_64-unknown-uefi` for `chasm` and `chasm-payload`.
@@ -148,7 +158,7 @@ rEFInd's and RefindPlus's). Coming from either: copy your `config.conf` and them
 1. Copy `chasm.efi` to `EFI/chasm/chasm_x64.efi` on the ESP.
 2. Sign it with your Secure Boot keys if Secure Boot is on (e.g. `sbctl sign -s`).
 3. Add a firmware boot entry for it (e.g. `efibootmgr --create --label Chasm --loader
-   '\EFI\chasm\chasm_x64.efi' ...`), keeping your previous boot manager as a fallback entry.
+'\EFI\chasm\chasm_x64.efi' ...`), keeping your previous boot manager as a fallback entry.
 
 On NixOS the module does all of this (below).
 
@@ -233,9 +243,32 @@ As with GRUB under shim, initrds and kernel command lines aren't checked.
 Keep `keyDir` (back it up): with a new key, every signed file changes.
 Chasm carries an SBAT section, which shim requires of what it starts.
 
-`nix flake check` runs four NixOS VM tests: a UEFI machine built with the
-module boots through Chasm; a BIOS machine moves from GRUB to Chasm and
+`nix flake check` runs five NixOS VM tests: a UEFI machine built with the
+module boots through Chasm; a machine with two generations rolls back to
+the older one from Chasm's submenu; a BIOS machine moves from GRUB to Chasm and
 boots through stage 1, OpenDuet and Chasm; a machine with boot counting
 and an initrd secret rolls back from a generation that never comes up
 healthy; and a machine with Microsoft's keys boots with Secure Boot on
 through Fedora's shim and Chasm, and refuses a kernel that isn't signed.
+
+## Btrfs snapshots
+
+On an Arch-based system with a btrfs root, snapper and unified kernel images, Chasm can boot a
+snapper snapshot from the submenu of the system's entry. The snapshot comes up read-only under a
+writable overlay in RAM, with the kernel it was taken with; `snapper rollback` then makes it
+permanent. This works with signed UKIs under Secure Boot, whose command line can't be changed:
+Chasm hands the snapshot over in a volatile EFI variable that only boot-time code can create.
+[`SNAPSHOTS.md`](SNAPSHOTS.md) has the design.
+
+The OS side is the `chasm-snapshots` package
+([`chasm-snapshots/packaging/arch/PKGBUILD`](chasm-snapshots/packaging/arch/PKGBUILD)): a snapper
+plugin and pacman hook keep one UKI per kernel a snapshot needs and a Boot Loader Specification
+entry per snapshot on the ESP, and a dracut module mounts the snapshot in the initramfs.
+
+```sh
+cd chasm-snapshots/packaging/arch && makepkg -si   # CHASM_REF=branch=dev for the latest
+sudoedit /etc/chasm-snapshots.conf                 # ESP, snapshot subvolume, title, sort key
+```
+
+Then add `snapshots <sort_key>` to the system's `menuentry` in Chasm's `config.conf`, and rebuild
+the UKI so dracut picks up the module. Tested end to end in an Arch VM; not yet on real hardware.

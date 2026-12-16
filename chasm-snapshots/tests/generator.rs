@@ -2,7 +2,7 @@
 //! efivarfs shows it (4 attribute bytes, then the value) and the kernel
 //! command line in; systemd units out.
 
-use chasm_snapshots::generator::units;
+use chasm_snapshots::generator::{read_variable, units};
 
 /// efivarfs contents: attributes, then data.
 fn var(attrs: u32, value: &str) -> Vec<u8> {
@@ -99,4 +99,32 @@ fn other_root_spellings_name_their_device() {
 #[test]
 fn without_a_root_device_nothing_is_generated() {
     assert!(units(Some(&var(0x6, "@/.snapshots/1/snapshot")), "quiet rw").is_none());
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let p = std::env::temp_dir().join(format!("chasm-snapshots-var-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+#[test]
+fn a_listed_variable_is_read_from_its_file() {
+    let dir = scratch("listed");
+    let path = dir.join("ChasmRootSubvol-x");
+    std::fs::write(&path, var(0x6, "@snapshots/18/snapshot")).unwrap();
+    assert_eq!(
+        read_variable(&path),
+        Some(var(0x6, "@snapshots/18/snapshot"))
+    );
+}
+
+/// Some firmware hides variables from efivarfs's listing, so the file is
+/// missing; the variable is then read through a descriptor opened
+/// read-write, which asks the firmware by name. A variable that is really
+/// missing still reads as none.
+#[test]
+fn a_missing_variable_reads_as_none() {
+    let dir = scratch("missing");
+    assert_eq!(read_variable(&dir.join("ChasmRootSubvol-x")), None);
 }

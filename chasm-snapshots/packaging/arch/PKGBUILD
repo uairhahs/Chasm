@@ -1,0 +1,61 @@
+# chasm-snapshots for Arch Linux and its derivatives (SNAPSHOTS.md).
+#
+# Builds from the Chasm repository. CHASM_GIT and CHASM_REF choose another
+# clone or ref, for example a branch still being tested:
+#   CHASM_REF=branch=dev makepkg -si
+#   CHASM_GIT=file:///path/to/chasm CHASM_REF=branch=my-branch makepkg -si
+
+pkgname=chasm-snapshots
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Keeps the ESP in step with snapper so Chasm can boot btrfs snapshots'
+arch=('x86_64')
+url='https://github.com/uairhahs/chasm'
+license=('GPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'snapper' 'dracut' 'coreutils')
+makedepends=('cargo' 'git')
+backup=('etc/chasm-snapshots.conf')
+# A release build without symbols: no -debug package.
+options=('!debug')
+source=("chasm::git+${CHASM_GIT:-https://github.com/uairhahs/chasm.git}#${CHASM_REF:-branch=main}")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd chasm
+    local version
+    version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+    printf '%s.r%s.g%s' "${version}" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd chasm
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd chasm
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release -p chasm-snapshots
+}
+
+check() {
+    cd chasm
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --release -p chasm-snapshots
+}
+
+package() {
+    cd chasm
+    local p=chasm-snapshots/packaging
+    install -Dm755 target/release/chasm-snapshots -t "${pkgdir}/usr/bin/"
+    install -Dm644 "${p}/chasm-snapshots.conf" -t "${pkgdir}/etc/"
+    # snapper only runs plugins whose names start with digits.
+    install -Dm755 "${p}/snapper/chasm-snapshots" "${pkgdir}/usr/lib/snapper/plugins/50-chasm-snapshots"
+    install -Dm644 "${p}/pacman/99-chasm-snapshots.hook" -t "${pkgdir}/usr/share/libalpm/hooks/"
+    install -Dm755 "${p}/dracut/90chasm-snapshots/module-setup.sh" \
+        -t "${pkgdir}/usr/lib/dracut/modules.d/90chasm-snapshots/"
+    install -Dm644 SNAPSHOTS.md -t "${pkgdir}/usr/share/doc/${pkgname}/"
+}

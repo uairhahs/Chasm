@@ -130,6 +130,16 @@ pub fn encode(s: &str) -> Vec<u8> {
         .collect()
 }
 
+/// `LoaderTimeInitUSec` / `LoaderTimeExecUSec`: microseconds since the CPU
+/// was reset, from a timestamp counter reading and its calibrated rate, in
+/// decimal (what `systemd-analyze` shows as firmware and loader time).
+/// `None` without a calibrated counter.
+#[must_use]
+pub fn time_usec(ticks: u64, ticks_per_us: u64) -> Option<Vec<u8>> {
+    use alloc::string::ToString;
+    (ticks_per_us > 0).then(|| encode(&(ticks / ticks_per_us).to_string()))
+}
+
 /// A string variable's value, with or without its terminating NUL.
 #[must_use]
 pub fn decode(raw: &[u8]) -> Option<String> {

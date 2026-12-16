@@ -42,6 +42,8 @@ fn main() -> Status {
         cstr16!("LoaderEntrySelected"),
         cstr16!("LoaderInfo"),
         cstr16!("LoaderBootCountPath"),
+        cstr16!("LoaderTimeInitUSec"),
+        cstr16!("LoaderTimeExecUSec"),
     ] {
         if let Some(value) = loader_variable(name) {
             println!("chasm-payload {name}: {value}");

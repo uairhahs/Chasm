@@ -25,7 +25,7 @@ that goes.
   on and they would be untested code:
   - **Mac-only:** listed under "Accepted, no effect" below.
   - **Legacy BIOS (CSM) booting** of other systems: `scanfor
-    hdbios,biosexternal,cd`, `uefi_deep_legacy_scan`, `disable_legacy_sync`.
+hdbios,biosexternal,cd`, `uefi_deep_legacy_scan`, `disable_legacy_sync`.
     (Chasm itself runs on BIOS machines: see "Machines with only a legacy
     BIOS" below.)
 - Filesystem drivers (ext4, btrfs, ...), `gptsync` and the MOK tools stay
@@ -58,8 +58,11 @@ a VM test for anything visible from outside.
       loses them (the sample config's "fallback initramfs" entry would boot
       without `root=`); Chasm follows the docs and starts from the whole entry
 - [ ] `graphics` read; its effect comes with `use_graphics_for` below
-- [ ] Token aliases (`renderer_text`/`text_renderer`, `don't_scan_*`,
-      `disable_bootlogo*` for `disable_exitlogo*`, ...) applied like their main name
+- [x] Token aliases (`renderer_text`/`text_renderer`, `don't_scan_*`,
+      `disable_bootlogo*` for `disable_exitlogo*`, ...) work like their main
+      name: the same settings, or the same log line where Chasm doesn't act
+      on either (every group RefindPlus's parser compares in one condition,
+      checked by `chasm-core/tests/tokens.rs`)
 
 ### Scanning (`scanfor`)
 
@@ -137,6 +140,10 @@ a VM test for anything visible from outside.
       menu they only stop the countdown, as there is nothing to rescan).
       Chasm used to start the selection on Space; RefindPlus never did.
 - [x] `\` takes a screenshot, like F10
+- [x] Screenshots are PNGs, as RefindPlus saves them (rEFInd saves BMPs).
+      Chasm names them `screenshot_NNN.png` from 001 and puts them next to
+      itself, where RefindPlus writes `ScreenShot_NNN.png` from 000 to the
+      root of its volume
 - [x] Digits 1-9 start the first nine entries; `Z` starts Shutdown; `A` opens About
 - [ ] Letters for entries past the ninth
 - [x] Submenus on screen for `submenuentry` (Tab, `+`, Insert, F2): the
@@ -342,8 +349,12 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       `auto-reboot-to-firmware-setup`, `auto-reboot`, `auto-poweroff`.
       An older generation named as the default is swapped onto its
       entry, so the submenu still lists every generation
-- [ ] `LoaderTimeInitUSec`/`LoaderTimeExecUSec` (`systemd-analyze` boot
-      loader time), `LoaderEntryRebootReason`, `LoaderSystemToken`
+- [x] `LoaderTimeInitUSec`/`LoaderTimeExecUSec`: microseconds since reset
+      when Chasm starts and just before it starts a loader, from the CPU's
+      timestamp counter calibrated against the firmware's stall, so
+      `systemd-analyze` shows firmware and loader time
+      (`vm/tests/loader_interface.rs`, `nix/test.nix`)
+- [ ] `LoaderEntryRebootReason`, `LoaderSystemToken`
 - [x] A NixOS module in a flake in this repo (`boot.loader.chasm`, using
       NixOS's `boot.loader.external`, `nix/`): installs Chasm and its
       config (and a theme) and writes an entry per generation and
@@ -360,11 +371,12 @@ generation bootable and `nixos-rebuild`, `bootctl` and
 - [x] VM test (`nix flake check`): a NixOS system built with the module
       boots through Chasm, which starts the newest generation; `bootctl`
       reports Chasm, its entries and the current one; `bootctl
-      set-oneshot` boots a specialisation once, then the current
+set-oneshot` boots a specialisation once, then the current
       generation again (the module writes it to `loader.conf`)
 - [x] VM test (harness): an older generation started as a one-shot or
       default (`vm/tests/loader_interface.rs`)
-- [ ] NixOS VM test with two real generations: rolling back from the
-      submenu
+- [x] NixOS VM test with two real generations: the newest starts by
+      default, the older one starts once from the entry's submenu, then
+      the newest again (`nix/test-rollback.nix`)
 - [ ] Filesystem snapshots (btrfs/snapper) as submenu entries: a Chasm
       extension still to design

@@ -94,12 +94,34 @@ Once booted, `snapper rollback` makes the snapshot permanent.
 - [x] `chasm-snapshots generator` (installed as
       `chasm-snapshots-generator`) and its dracut module; host tests for
       the units
-- [ ] Packaging for Arch (a PKGBUILD) and installing it on the CachyOS
-      machine; its menuentry gets `snapshots <sort_key>`
-- [ ] The generator in a real initramfs (VM: an Arch image with snapper)
-- [ ] The firmware check on real hardware: the OS can't create a volatile
-      variable
-- [ ] A snapshot booted on real hardware
+- [x] Packaging for Arch: `chasm-snapshots/packaging/arch/PKGBUILD`
+      (`CHASM_REF=branch=dev makepkg -si` builds another branch); the
+      snapper plugin is installed as `50-chasm-snapshots`, because snapper
+      only runs plugins whose names start with digits
+- [x] The generator in a real initramfs: `vm/arch/run.sh` builds the
+      package on an Arch cloud image laid out like the CachyOS machines
+      (root in `@`, `@snapshots`, a dracut + ukify UKI), takes a snapshot,
+      boots it from Chasm's submenu onto a writable overlay, then checks
+      the next boot is the normal system
+- [x] Installing it on the CachyOS machines (a laptop with Secure Boot on
+      and a handheld PC); their menuentry gets `snapshots <sort_key>`
+- [x] The firmware check on real hardware: the OS can't create a volatile
+      variable (both machines refuse it with `Invalid argument`)
+- [x] A snapshot booted on real hardware, from a one-shot
+      `LoaderEntryOneShot`, onto a writable overlay; the next boot was the
+      normal system. The handheld's Insyde firmware hides most EFI
+      variables from efivarfs's listing, `ChasmRootSubvol` included, so the
+      generator reads it by name (opening the missing file read-write asks
+      the firmware); before that, the snapshot boot came up on the normal root
+- [x] A kept UKI follows rebuilds of its kernel version: each sync copies
+      the newest installed UKI of a needed kernel again when it differs from
+      the kept copy (the initramfs module installed or upgraded, DKMS, ...).
+      A UKI named as a fallback counts only when no other UKI has its
+      kernel version: after a same-version rebuild it is the older build,
+      and FAT's 2-second times can't tell the two apart
+      A kernel whose UKI is gone keeps the copy it has: one kept before the
+      package was installed has no generator, and its snapshots boot the
+      normal root
 
 ## Tests
 
@@ -107,6 +129,10 @@ Once booted, `snapper rollback` makes the snapshot permanent.
   generator's units (from a fake efivars directory).
 - VM (harness): a snapshot entry under `snapshots`; starting it sets the
   variable (the payload prints it) and starting the main entry clears it.
+- Arch VM (`vm/arch/run.sh`, by hand, not in CI: it downloads the Arch
+  cloud image and packages and takes about ten minutes): the package,
+  snapper plugin, dracut module and generator on a real Arch system,
+  through a snapshot boot and back.
 - Real hardware: booting a snapshot on the CachyOS machine.
 
 ## Not covered

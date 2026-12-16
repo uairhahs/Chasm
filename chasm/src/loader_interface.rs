@@ -103,6 +103,14 @@ pub fn selected(ids: &[(String, Item)], item: Item) {
     }
 }
 
+/// `LoaderTimeInitUSec` or `LoaderTimeExecUSec`: `ticks` (a counter
+/// reading) as microseconds since reset. Left unset without a counter.
+pub fn time(var: &str, ticks: Option<u64>) {
+    if let Some(value) = ticks.and_then(|t| bli::time_usec(t, crate::clock::ticks_per_us())) {
+        set(var, &value);
+    }
+}
+
 /// `LoaderBootCountPath`: where the started entry's file is now that a
 /// try was counted (`\loader\entries\x+2-1.conf`).
 pub fn boot_count_path(path: &str) {

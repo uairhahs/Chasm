@@ -116,16 +116,33 @@ fn snapshots(conf: &Conf) -> Vec<Snapshot> {
     out
 }
 
-/// (path relative to the ESP, kernel version) of each UKI in `EFI/Linux`.
+/// (path relative to the ESP, kernel version) of each UKI in `EFI/Linux`,
+/// in the order to prefer them when several have one kernel version:
+/// UKIs named as a fallback last (after a same-version rebuild the
+/// fallback is the older build, and FAT keeps times only to 2 s, so the
+/// two often carry the same time), then newest first, then by name.
 fn ukis(esp: &Path) -> Vec<(String, String)> {
     let dir = esp.join("EFI/Linux");
-    names(&dir)
+    let mut found: Vec<(std::time::SystemTime, String, String)> = names(&dir)
         .into_iter()
         .filter(|n| n.to_ascii_lowercase().ends_with(".efi"))
         .filter_map(|n| {
-            let kver = pe::uname(&fs::read(dir.join(&n)).ok()?)?;
-            Some((format!("EFI/Linux/{n}"), kver))
+            let path = dir.join(&n);
+            let kver = pe::uname(&fs::read(&path).ok()?)?;
+            let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+            Some((modified, format!("EFI/Linux/{n}"), kver))
         })
+        .collect();
+    let fallback = |path: &str| path.to_ascii_lowercase().contains("fallback");
+    found.sort_by(|a, b| {
+        fallback(&a.1)
+            .cmp(&fallback(&b.1))
+            .then_with(|| b.0.cmp(&a.0))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    found
+        .into_iter()
+        .map(|(_, path, kver)| (path, kver))
         .collect()
 }
 
@@ -159,13 +176,27 @@ pub fn sync(conf: &Conf, room: &dyn Fn(&Path, u64) -> bool) -> std::io::Result<R
         .into_iter()
         .filter_map(|n| n.strip_suffix(".efi").map(str::to_owned))
         .collect();
-    let p = plan(
+    let installed = ukis(&conf.esp);
+    let mut p = plan(
         &settings,
         &snapshots(conf),
-        &ukis(&conf.esp),
+        &installed,
         &kept,
         &names(&entries_dir),
     );
+    // A kept kernel that is still needed and was rebuilt since it was kept
+    // (same version, other contents: the initramfs module installed or
+    // upgraded, DKMS, ...) is copied again, or snapshot boots would run the
+    // old initramfs.
+    for kver in kept.iter().filter(|k| !p.remove_kept.contains(k)) {
+        let Some((path, _)) = installed.iter().find(|(_, k)| k == kver) else {
+            continue;
+        };
+        let current = fs::read(kept_dir.join(format!("{kver}.efi"))).ok();
+        if current.as_deref() != fs::read(conf.esp.join(path)).ok().as_deref() {
+            p.copy.push((path.clone(), kver.clone()));
+        }
+    }
     let mut report = Report {
         skipped: p.skipped.clone(),
         ..Report::default()
