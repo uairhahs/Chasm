@@ -103,11 +103,20 @@ Once booted, `snapper rollback` makes the snapshot permanent.
       (root in `@`, `@snapshots`, a dracut + ukify UKI), takes a snapshot,
       boots it from Chasm's submenu onto a writable overlay, then checks
       the next boot is the normal system
-- [ ] Installing it on the CachyOS machines; their menuentry gets
-      `snapshots <sort_key>`
-- [ ] The firmware check on real hardware: the OS can't create a volatile
-      variable
-- [ ] A snapshot booted on real hardware
+- [x] Installing it on the CachyOS machines (a Legion 9i laptop with Secure
+      Boot on, and a Legion Go 2); their menuentry gets `snapshots <sort_key>`
+- [x] The firmware check on real hardware: the OS can't create a volatile
+      variable (both machines refuse it with `Invalid argument`)
+- [x] A snapshot booted on real hardware, from a one-shot
+      `LoaderEntryOneShot`, onto a writable overlay; the next boot was the
+      normal system. The Legion Go 2's Insyde firmware hides most EFI
+      variables from efivarfs's listing, `ChasmRootSubvol` included, so the
+      generator reads it by name (opening the missing file read-write asks
+      the firmware); before that, the snapshot boot came up on the normal root
+- [ ] Refresh a kept UKI when the installed UKI of the same kernel version
+      changes. Today a kernel version's copy is made once: one kept from a
+      UKI built before the package was installed has no generator, or an
+      old one, and its snapshots boot the normal root
 
 ## Tests
 
