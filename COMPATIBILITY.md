@@ -25,7 +25,7 @@ that goes.
   on and they would be untested code:
   - **Mac-only:** listed under "Accepted, no effect" below.
   - **Legacy BIOS (CSM) booting** of other systems: `scanfor
-    hdbios,biosexternal,cd`, `uefi_deep_legacy_scan`, `disable_legacy_sync`.
+hdbios,biosexternal,cd`, `uefi_deep_legacy_scan`, `disable_legacy_sync`.
     (Chasm itself runs on BIOS machines: see "Machines with only a legacy
     BIOS" below.)
 - Filesystem drivers (ext4, btrfs, ...), `gptsync` and the MOK tools stay
@@ -137,6 +137,10 @@ a VM test for anything visible from outside.
       menu they only stop the countdown, as there is nothing to rescan).
       Chasm used to start the selection on Space; RefindPlus never did.
 - [x] `\` takes a screenshot, like F10
+- [x] Screenshots are PNGs, as RefindPlus saves them (rEFInd saves BMPs).
+      Chasm names them `screenshot_NNN.png` from 001 and puts them next to
+      itself, where RefindPlus writes `ScreenShot_NNN.png` from 000 to the
+      root of its volume
 - [x] Digits 1-9 start the first nine entries; `Z` starts Shutdown; `A` opens About
 - [ ] Letters for entries past the ninth
 - [x] Submenus on screen for `submenuentry` (Tab, `+`, Insert, F2): the
@@ -360,7 +364,7 @@ generation bootable and `nixos-rebuild`, `bootctl` and
 - [x] VM test (`nix flake check`): a NixOS system built with the module
       boots through Chasm, which starts the newest generation; `bootctl`
       reports Chasm, its entries and the current one; `bootctl
-      set-oneshot` boots a specialisation once, then the current
+set-oneshot` boots a specialisation once, then the current
       generation again (the module writes it to `loader.conf`)
 - [x] VM test (harness): an older generation started as a one-shot or
       default (`vm/tests/loader_interface.rs`)

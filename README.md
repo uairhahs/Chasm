@@ -92,8 +92,9 @@ don't report problems with Chasm to them.
 - No text is printed over the menu; firmware consoles may draw it over the graphics. Instead,
   `chasm.log` is written next to Chasm before each start: graphics outputs and modes, screen
   updates, pointer reports per poll, special keys, what stopped the countdown, screenshots.
-- F10 saves a screenshot read back from the screen as `screenshot_NNN.bmp` next to Chasm; a camera
-  icon shows in the top-right corner for 1.5 s.
+- F10 saves a screenshot read back from the screen as a PNG, `screenshot_NNN.png`, next to Chasm
+  (about 200 KB for a 3200x2000 menu, where rEFInd's BMPs take 19 MB); a camera icon shows in the
+  top-right corner for 1.5 s.
 - Tools whose program isn't installed are hidden.
 - `volume UUID <guid>` matches the GUID (RefindPlus reads the word `UUID` and falls back to its own
   volume). See [`COMPATIBILITY.md`](COMPATIBILITY.md) and [`PLAN.md`](PLAN.md) for the rest.
@@ -148,7 +149,7 @@ rEFInd's and RefindPlus's). Coming from either: copy your `config.conf` and them
 1. Copy `chasm.efi` to `EFI/chasm/chasm_x64.efi` on the ESP.
 2. Sign it with your Secure Boot keys if Secure Boot is on (e.g. `sbctl sign -s`).
 3. Add a firmware boot entry for it (e.g. `efibootmgr --create --label Chasm --loader
-   '\EFI\chasm\chasm_x64.efi' ...`), keeping your previous boot manager as a fallback entry.
+'\EFI\chasm\chasm_x64.efi' ...`), keeping your previous boot manager as a fallback entry.
 
 On NixOS the module does all of this (below).
 
