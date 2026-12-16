@@ -446,7 +446,8 @@ pub struct Scene<'a> {
     /// Cursor position, when the mouse is in use.
     pub pointer: Option<(i32, i32)>,
     /// The selected item was chosen and is starting: show only its icon
-    /// and "Starting <title>", no other tiles, countdown or pointer.
+    /// and "Starting <title>", no highlight, other tiles, countdown or
+    /// pointer.
     pub starting: bool,
     /// A screenshot was just saved: show the camera icon in the corner.
     pub notice: bool,
@@ -672,7 +673,10 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
             if tile.intersect(clip).is_none() {
                 continue;
             }
+            // The start screen shows the chosen icon alone, without the
+            // highlight it had in the menu.
             if item == scene.selected
+                && !scene.starting
                 && let Some(sel) = selection
             {
                 let wh = (tile.w.unsigned_abs(), tile.h.unsigned_abs());

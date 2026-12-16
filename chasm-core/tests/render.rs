@@ -526,6 +526,22 @@ mod starting {
     }
 
     #[test]
+    fn the_chosen_tile_has_no_selection_highlight() {
+        // A selection image filling the 144 px tile, and no icon: any red in
+        // the centred tile is the highlight.
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        let t = Theme {
+            selection_big: Some(Image::solid(144, 144, RED)),
+            ..theme()
+        };
+        let icons = [None, None];
+        let fb = draw(&t, &starting_scene(&icons), (1920, 1080));
+        // The centred tile spans x 888..1031; its corner and middle.
+        assert_eq!(fb.pixel(889, 540), [21, 18, 23, 255], "tile's left edge");
+        assert_eq!(fb.pixel(960, 540), [21, 18, 23, 255], "tile's middle");
+    }
+
+    #[test]
     fn switching_to_it_repaints_the_whole_screen() {
         let icons = [None, None];
         let after = starting_scene(&icons);
