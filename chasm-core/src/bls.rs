@@ -5,6 +5,12 @@
 //! Each group of entries with the same sort key, machine ID and title
 //! (one NixOS system, say) becomes one menu entry for its newest version,
 //! with the older versions (NixOS generations) in its submenu.
+//!
+//! A `+LEFT[-DONE]` counter at the end of a file name is systemd's
+//! automatic boot assessment: starting the entry renames the file to count
+//! a try, and `systemd-bless-boot` removes the counter once the system
+//! came up. An entry with no tries left sorts after the others, so an
+//! older generation starts instead.
 
 use alloc::borrow::ToOwned;
 use alloc::format;
@@ -17,11 +23,69 @@ use crate::scan::{Files, Found};
 
 const ENTRIES_DIR: &str = "loader\\entries";
 
+/// A boot counter: the entry file's name and the tries its name counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tries {
+    /// The file name as it is now (`nixos-generation-5+2-1.conf`).
+    pub file: String,
+    /// Tries left; at 0 the entry is "bad".
+    pub left: u32,
+    /// Tries done.
+    pub done: u32,
+}
+
+impl Tries {
+    /// The file's name once this start is counted: one try fewer left
+    /// (never below 0) and one more done, as systemd-boot renames it.
+    #[must_use]
+    pub fn next_name(&self) -> String {
+        let stem = self.file.strip_suffix(".conf").unwrap_or(&self.file);
+        let (base, _) = split_counter(stem);
+        format!(
+            "{base}+{}-{}.conf",
+            self.left.saturating_sub(1),
+            self.done.saturating_add(1)
+        )
+    }
+
+    /// `LoaderBootCountPath` for the renamed file, which
+    /// `systemd-bless-boot` reads to find it.
+    #[must_use]
+    pub fn count_path(&self) -> String {
+        format!("\\{ENTRIES_DIR}\\{}", self.next_name())
+    }
+
+    #[must_use]
+    pub fn bad(&self) -> bool {
+        self.left == 0
+    }
+}
+
+/// `name+LEFT` or `name+LEFT-DONE` (a file name without `.conf`) as
+/// `(name, Some((left, done)))`; anything else is all name.
+#[must_use]
+pub fn split_counter(stem: &str) -> (&str, Option<(u32, u32)>) {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let Some((base, counter)) = stem.rsplit_once('+') else {
+        return (stem, None);
+    };
+    let (left, done) = counter.split_once('-').unwrap_or((counter, "0"));
+    if !digits(left) || !digits(done) {
+        return (stem, None);
+    }
+    match (left.parse(), done.parse()) {
+        (Ok(l), Ok(d)) => (base, Some((l, d))),
+        _ => (stem, None),
+    }
+}
+
 /// One `.conf` file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
-    /// The file name without `.conf`.
+    /// The file name without `.conf` or a boot counter.
     pub id: String,
+    /// The boot counter in the file name, if any.
+    pub tries: Option<Tries>,
     pub title: Option<String>,
     pub version: Option<String>,
     pub machine_id: Option<String>,
@@ -132,10 +196,23 @@ fn trim_zeros(s: &[u8]) -> &[u8] {
     &s[n..]
 }
 
-/// The Boot Loader Specification's order: entries with a sort key first,
-/// by sort key, then machine ID, then version newest first; then the rest
-/// by file name, newest version first.
+/// The Boot Loader Specification's order, as systemd-boot sorts: entries
+/// with no tries left last; then entries with a sort key, by sort key,
+/// machine ID, then version newest first; then the rest by file name,
+/// newest version first; then more tries left, then fewer done.
 fn spec_order(a: &Entry, b: &Entry) -> Ordering {
+    let bad = |e: &Entry| e.tries.as_ref().is_some_and(Tries::bad);
+    bad(a)
+        .cmp(&bad(b))
+        .then_with(|| key_order(a, b))
+        .then_with(|| {
+            let left = |e: &Entry| e.tries.as_ref().map_or(u32::MAX, |t| t.left);
+            let done = |e: &Entry| e.tries.as_ref().map_or(0, |t| t.done);
+            left(b).cmp(&left(a)).then_with(|| done(a).cmp(&done(b)))
+        })
+}
+
+fn key_order(a: &Entry, b: &Entry) -> Ordering {
     match (&a.sort_key, &b.sort_key) {
         (Some(ka), Some(kb)) => ka
             .cmp(kb)
@@ -165,9 +242,16 @@ pub fn entries(files: &mut dyn Files) -> Vec<Entry> {
         .into_iter()
         .filter(|f| !f.dir)
         .filter_map(|f| {
-            let id = f.name.strip_suffix(".conf")?.to_owned();
+            let stem = f.name.strip_suffix(".conf")?;
+            let (id, counter) = split_counter(stem);
             let bytes = files.read(&format!("{ENTRIES_DIR}\\{}", f.name))?;
-            Some(parse(&id, &String::from_utf8_lossy(&bytes)))
+            let mut e = parse(id, &String::from_utf8_lossy(&bytes));
+            e.tries = counter.map(|(left, done)| Tries {
+                file: f.name.clone(),
+                left,
+                done,
+            });
+            Some(e)
         })
         .filter(|e| e.linux.is_some() || e.efi.is_some())
         .filter(|e| {
@@ -216,6 +300,7 @@ pub fn found(files: &mut dyn Files) -> (Vec<Found>, Vec<String>) {
                 id: Some(format!("{}.conf", e.id)),
                 loader: Some(loader),
                 options,
+                tries: e.tries.clone(),
                 ..SubEntry::default()
             });
             continue;
@@ -241,6 +326,7 @@ pub fn found(files: &mut dyn Files) -> (Vec<Found>, Vec<String>) {
             submenus: Vec::new(),
             id: Some(format!("{}.conf", e.id)),
             version: Some(e.version.clone().unwrap_or_else(|| e.id.clone())),
+            tries: e.tries.clone(),
         });
     }
     (out, claimed)
@@ -261,6 +347,7 @@ pub fn snapshots(files: &mut dyn Files, sort_key: &str) -> Vec<SubEntry> {
                 loader: Some(loader),
                 options,
                 root_subvol: e.root_subvol,
+                tries: e.tries,
                 ..SubEntry::default()
             }
         })

@@ -132,8 +132,9 @@ fn a_timeout_maps_onto_chasms_settings() {
 
 #[test]
 fn features_are_the_ones_chasm_honours() {
-    // CONFIG_TIMEOUT, CONFIG_TIMEOUT_ONE_SHOT, ENTRY_DEFAULT, ENTRY_ONESHOT.
-    assert_eq!(bli::FEATURES, 0b1111);
+    // CONFIG_TIMEOUT, CONFIG_TIMEOUT_ONE_SHOT, ENTRY_DEFAULT, ENTRY_ONESHOT,
+    // BOOT_COUNTING.
+    assert_eq!(bli::FEATURES, 0b1_1111);
 }
 
 #[test]
@@ -182,4 +183,56 @@ fn loader_conf_gives_a_default_and_a_timeout() {
 fn saved_and_unsupported_defaults_are_ignored() {
     // @saved, @current and @default need state Chasm keeps its own way.
     assert_eq!(bli::loader_conf("default @saved\n").default, None);
+}
+
+mod boot_counting {
+    use super::*;
+    use chasm_core::bls::Tries;
+
+    fn tries(left: u32) -> Tries {
+        Tries {
+            file: "f+0.conf".into(),
+            left,
+            done: 0,
+        }
+    }
+
+    fn with_bad_newest() -> Vec<MenuEntry> {
+        let mut n = entry("NixOS", "\\k4.efi", Some("nixos-generation-4.conf"));
+        n.submenus = vec![SubEntry {
+            title: "Generation 5".into(),
+            id: Some("nixos-generation-5.conf".into()),
+            tries: Some(tries(0)),
+            ..SubEntry::default()
+        }];
+        vec![n]
+    }
+
+    #[test]
+    fn boot_counting_is_a_feature() {
+        assert_eq!(bli::FEATURES & (1 << 4), 1 << 4);
+    }
+
+    #[test]
+    fn a_default_with_no_tries_left_gives_way_to_its_entry() {
+        let e = with_bad_newest();
+        assert_eq!(bli::usable_default(&e, Item::Sub(0, 0)), Item::Entry(0));
+    }
+
+    #[test]
+    fn a_default_with_tries_left_is_kept() {
+        let mut e = with_bad_newest();
+        e[0].submenus[0].tries = Some(tries(1));
+        assert_eq!(bli::usable_default(&e, Item::Sub(0, 0)), Item::Sub(0, 0));
+        assert_eq!(bli::usable_default(&e, Item::Entry(0)), Item::Entry(0));
+    }
+
+    #[test]
+    fn promoting_moves_the_counter_with_the_generation() {
+        let mut e = with_bad_newest();
+        e[0].submenus[0].tries = Some(tries(2));
+        bli::promote(&mut e[0], 0);
+        assert_eq!(e[0].tries, Some(tries(2)));
+        assert_eq!(e[0].submenus[0].tries, None);
+    }
 }

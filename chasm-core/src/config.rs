@@ -391,6 +391,8 @@ pub struct MenuEntry {
     pub version: Option<String>,
     /// `snapshots <sort-key>`: list those snapshot entries in the submenu.
     pub snapshots: Option<String>,
+    /// A BLS entry's boot counter, counted down when it starts.
+    pub tries: Option<crate::bls::Tries>,
 }
 
 /// One `submenuentry "Title" { ... }` inside a `menuentry`. Unset fields
@@ -410,6 +412,8 @@ pub struct SubEntry {
     pub volume: Vec<String>,
     /// A btrfs snapshot to boot (handed over in `ChasmRootSubvol`).
     pub root_subvol: Option<String>,
+    /// A BLS entry's boot counter, counted down when it starts.
+    pub tries: Option<crate::bls::Tries>,
 }
 
 /// What starting an entry or submenu entry needs.

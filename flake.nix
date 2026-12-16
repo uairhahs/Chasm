@@ -37,6 +37,7 @@
       checks.${system} = {
         nixos = pkgs.testers.runNixOSTest (import ./nix/test.nix self);
         nixos-bios = pkgs.testers.runNixOSTest (import ./nix/test-bios.nix self);
+        nixos-assessment = pkgs.testers.runNixOSTest (import ./nix/test-assessment.nix self);
       };
 
       formatter.${system} = pkgs.nixfmt-tree;

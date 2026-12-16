@@ -619,3 +619,111 @@ mod snapshots {
         assert_eq!(subs[0].id.as_deref(), Some("chasm-snapshot-root-42.conf"));
     }
 }
+
+/// Automatic boot assessment: a `+LEFT[-DONE]` counter in an entry's file
+/// name (systemd's `AUTOMATIC_BOOT_ASSESSMENT`).
+mod boot_counting {
+    use super::*;
+    use chasm_core::bls::{self, Tries};
+
+    fn entry(g: u32) -> Vec<u8> {
+        format!("title NixOS\nversion Generation {g}\nlinux /k{g}.efi\nsort-key nixos\n")
+            .into_bytes()
+    }
+
+    #[test]
+    fn the_counter_is_read_from_the_file_name_and_left_out_of_the_id() {
+        let mut t =
+            Tree::default().add("loader\\entries\\nixos-generation-4+2-1.conf", entry(4), 0);
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(found[0].id.as_deref(), Some("nixos-generation-4.conf"));
+        assert_eq!(
+            found[0].tries,
+            Some(Tries {
+                file: "nixos-generation-4+2-1.conf".into(),
+                left: 2,
+                done: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn a_counter_without_tries_done_has_done_none() {
+        let mut t = Tree::default().add("loader\\entries\\a+3.conf", entry(1), 0);
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(found[0].id.as_deref(), Some("a.conf"));
+        assert_eq!(
+            found[0].tries.as_ref().map(|t| (t.left, t.done)),
+            Some((3, 0))
+        );
+    }
+
+    #[test]
+    fn names_that_only_look_like_counters_are_plain_ids() {
+        for name in [
+            "a+.conf",
+            "a+x.conf",
+            "a+1-.conf",
+            "a-1.conf",
+            "a+1-2-3.conf",
+        ] {
+            let mut t = Tree::default().add(&format!("loader\\entries\\{name}"), entry(1), 0);
+            let found = scan(&mut t, &Rules::default(), &here());
+            assert_eq!(found[0].id.as_deref(), Some(name), "{name}");
+            assert_eq!(found[0].tries, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_entry_without_a_counter_has_no_tries() {
+        let mut t = Tree::default().add("loader\\entries\\nixos-generation-4.conf", entry(4), 0);
+        assert_eq!(scan(&mut t, &Rules::default(), &here())[0].tries, None);
+    }
+
+    #[test]
+    fn a_generation_with_no_tries_left_gives_way_to_the_newest_good_one() {
+        let mut t = Tree::default()
+            .add("loader\\entries\\nixos-generation-3.conf", entry(3), 0)
+            .add("loader\\entries\\nixos-generation-4.conf", entry(4), 0)
+            .add("loader\\entries\\nixos-generation-5+0-3.conf", entry(5), 0);
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].loader, "\\k4.efi");
+        let subs: Vec<Option<&str>> = found[0].submenus.iter().map(|s| s.id.as_deref()).collect();
+        assert_eq!(
+            subs,
+            [
+                Some("nixos-generation-3.conf"),
+                Some("nixos-generation-5.conf")
+            ]
+        );
+        assert_eq!(found[0].submenus[1].tries.as_ref().map(|t| t.left), Some(0));
+    }
+
+    #[test]
+    fn an_entry_still_being_tried_keeps_its_place() {
+        let mut t = Tree::default()
+            .add("loader\\entries\\nixos-generation-4.conf", entry(4), 0)
+            .add("loader\\entries\\nixos-generation-5+1-2.conf", entry(5), 0);
+        let found = scan(&mut t, &Rules::default(), &here());
+        assert_eq!(found[0].loader, "\\k5.efi");
+    }
+
+    #[test]
+    fn starting_counts_a_try_down_and_a_done_up() {
+        let t = |file: &str, left, done| Tries {
+            file: file.into(),
+            left,
+            done,
+        };
+        assert_eq!(t("a+3.conf", 3, 0).next_name(), "a+2-1.conf");
+        assert_eq!(t("a+2-1.conf", 2, 1).next_name(), "a+1-2.conf");
+        // With none left it stays at zero, as systemd-boot does.
+        assert_eq!(t("a+0-3.conf", 0, 3).next_name(), "a+0-4.conf");
+        assert_eq!(
+            t("x+1.conf", 1, 0).count_path(),
+            "\\loader\\entries\\x+0-1.conf"
+        );
+        assert_eq!(bls::split_counter("x+1-0"), ("x", Some((1, 0))));
+    }
+}

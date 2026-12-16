@@ -11,8 +11,9 @@ use crate::config::{MenuEntry, Tool};
 use crate::menu::Item;
 
 /// `LoaderFeatures` bits Chasm honours: `CONFIG_TIMEOUT` (1),
-/// `CONFIG_TIMEOUT_ONE_SHOT` (2), `ENTRY_DEFAULT` (4), `ENTRY_ONESHOT` (8).
-pub const FEATURES: u64 = 0b1111;
+/// `CONFIG_TIMEOUT_ONE_SHOT` (2), `ENTRY_DEFAULT` (4), `ENTRY_ONESHOT` (8),
+/// `BOOT_COUNTING` (16).
+pub const FEATURES: u64 = 0b1_1111;
 
 /// Every item with an ID, in menu order: an entry's own `id` (a Boot
 /// Loader Specification entry's file name), `auto-windows` for the first
@@ -76,6 +77,28 @@ fn glob(pattern: &[u8], text: &[u8]) -> bool {
     }
 }
 
+/// A default (`loader.conf`, `LoaderEntryDefault`) that names a submenu
+/// entry with no boot tries left gives way to its menu entry, the newest
+/// one that still has tries (bad entries sort last). NixOS names the
+/// current generation as the default, and a generation that failed to
+/// boot must not keep being chosen. A one-shot request is not passed
+/// through here: asking for one entry once is honoured.
+#[must_use]
+pub fn usable_default(entries: &[MenuEntry], item: Item) -> Item {
+    match item {
+        Item::Sub(e, s)
+            if entries
+                .get(e)
+                .and_then(|m| m.submenus.get(s))
+                .and_then(|sub| sub.tries.as_ref())
+                .is_some_and(crate::bls::Tries::bad) =>
+        {
+            Item::Entry(e)
+        }
+        other => other,
+    }
+}
+
 /// Make `entry` start its submenu entry `s` (an older generation named by
 /// `LoaderEntryDefault`), moving what it started into that submenu slot,
 /// so the submenu still lists every generation.
@@ -87,6 +110,7 @@ pub fn promote(entry: &mut MenuEntry, s: usize) {
     core::mem::swap(&mut entry.options, &mut sub.options);
     core::mem::swap(&mut entry.initrd, &mut sub.initrd);
     core::mem::swap(&mut entry.id, &mut sub.id);
+    core::mem::swap(&mut entry.tries, &mut sub.tries);
     let older = core::mem::take(&mut sub.title);
     sub.title = entry.version.replace(older).unwrap_or_default();
 }

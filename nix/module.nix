@@ -30,6 +30,7 @@ let
       theme = if cfg.theme == null then null else "${cfg.theme}";
       config = configText;
       defaultCurrent = cfg.defaultSelection == null;
+      bootCountingTries = if cfg.bootCounting.enable then cfg.bootCounting.tries else null;
       extraFiles = lib.mapAttrs (_: file: "${file}") cfg.extraFiles;
       bios =
         if cfg.bios.enable then
@@ -151,6 +152,23 @@ in
       };
     };
 
+    bootCounting = {
+      enable = lib.mkEnableOption ''
+        automatic boot assessment (https://systemd.io/AUTOMATIC_BOOT_ASSESSMENT/),
+        as systemd-boot does it. A new generation's entry is written with
+        a boot counter in its file name, and Chasm counts a try each time
+        it starts it. Once the system reaches boot-complete.target,
+        systemd-bless-boot removes the counter. A generation that runs out
+        of tries without that is passed over for the newest one that
+        still has some
+      '';
+      tries = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 3;
+        description = "Tries a new generation gets before it counts as bad.";
+      };
+    };
+
     extraConfig = lib.mkOption {
       type = lib.types.lines;
       default = "";
@@ -177,5 +195,7 @@ in
       enable = true;
       inherit installHook;
     };
+    # install-chasm appends boot.initrd.secrets to each generation's initrd.
+    boot.loader.supportsInitrdSecrets = true;
   };
 }

@@ -8,6 +8,7 @@ first and is renamed into place, so a failure leaves the previous state.
 """
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -55,6 +56,57 @@ def store_file_name(path: str) -> str:
     (the names NixOS's systemd-boot builder uses)."""
     p = Path(path)
     return f"{p.parent.name}-{p.name}.efi"
+
+
+def initrd_name(initrd: str, secrets) -> str:
+    """The initrd's name on the ESP. With initrd secrets appended it is a
+    file of its own, named from the initrd and the script that appends
+    them (as NixOS's systemd-boot builder names it)."""
+    if not secrets:
+        return store_file_name(initrd)
+    combined = f"{store_file_name(initrd)}\n{secrets}"
+    return hashlib.sha256(combined.encode()).hexdigest() + "-initrd.efi"
+
+
+def write_initrd_with_secrets(source: Path, secrets: str, dest: Path, critical: bool) -> None:
+    """Copy the initrd and run `secrets` (boot.initrd.secrets' appender) on
+    the copy. Secrets can change between switches, so this runs every time.
+    If it fails for the generation being switched to, stop; for an older
+    one, keep what is there (or a plain initrd) and warn."""
+    tmp = dest.with_name(f".{dest.name}.tmp")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, tmp)
+    try:
+        subprocess.run([secrets, str(tmp)], check=True)
+        with open(tmp, "rb+") as f:
+            os.fsync(f.fileno())
+    except subprocess.CalledProcessError:
+        tmp.unlink(missing_ok=True)
+        if critical:
+            sys.exit("install-chasm: failed to add the initrd secrets")
+        if not dest.exists():
+            atomic_copy(source, dest)
+        print(
+            f"install-chasm: warning: initrd secrets for an older generation not updated ({dest.name}); "
+            "it keeps the secrets it had",
+            file=sys.stderr,
+        )
+        return
+    os.replace(tmp, dest)
+
+
+COUNTER = r"(\+\d+(-\d+)?)?"
+
+
+def entry_file(entries_dir: Path, base: str, tries) -> str:
+    """The entry's file name: the one it has on the ESP, boot counter and
+    all (so a switch doesn't reset the count, or undo systemd-bless-boot),
+    else `base` with a counter of `tries` when boot counting is on."""
+    pattern = re.compile(re.escape(base) + COUNTER + r"\.conf")
+    for f in entries_dir.glob(f"{base}*.conf"):
+        if pattern.fullmatch(f.name):
+            return f.name
+    return base + (f"+{tries}" if tries else "") + ".conf"
 
 
 def entry_text(generation, spec, title, machine_id, built, esp_names):
@@ -209,6 +261,7 @@ def main() -> None:
     if Path("/etc/machine-id").exists():
         machine_id = Path("/etc/machine-id").read_text().strip() or None
 
+    current = re.fullmatch(r"system-(\d+)-link", os.readlink(PROFILES / "system"))
     kept_files = set()
     kept_entries = set()
     for generation in generations(settings.get("configurationLimit")):
@@ -219,14 +272,24 @@ def main() -> None:
         for key in SPECIALISATIONS:
             for name, sub in sorted(doc.get(key, {}).items()):
                 systems.append((name, sub[BOOTSPEC]))
+        critical = current is not None and int(current.group(1)) == generation
         for name, spec in systems:
-            esp_names = {}
-            for path in (spec["kernel"], spec["initrd"]):
-                esp_names[path] = store_file_name(path)
-                atomic_copy(Path(path), nixos_dir / esp_names[path])
-                kept_files.add(esp_names[path])
+            esp_names = {
+                spec["kernel"]: store_file_name(spec["kernel"]),
+                spec["initrd"]: initrd_name(spec["initrd"], spec.get("initrdSecrets")),
+            }
+            atomic_copy(Path(spec["kernel"]), nixos_dir / esp_names[spec["kernel"]])
+            if spec.get("initrdSecrets"):
+                write_initrd_with_secrets(
+                    Path(spec["initrd"]), spec["initrdSecrets"],
+                    nixos_dir / esp_names[spec["initrd"]], critical,
+                )
+            else:
+                atomic_copy(Path(spec["initrd"]), nixos_dir / esp_names[spec["initrd"]])
+            kept_files.update(esp_names.values())
             title = "NixOS" + (f" ({name})" if name else "")
-            file = f"nixos-generation-{generation}" + (f"-specialisation-{name}" if name else "") + ".conf"
+            base = f"nixos-generation-{generation}" + (f"-specialisation-{name}" if name else "")
+            file = entry_file(entries_dir, base, settings.get("bootCountingTries"))
             text = entry_text(generation, spec, title, machine_id, built, esp_names)
             atomic_write(entries_dir / file, text.encode())
             kept_entries.add(file)
@@ -240,8 +303,8 @@ def main() -> None:
             f.unlink()
 
     # The current generation as systemd-boot's loader.conf names it, so
-    # Chasm selects it (not a specialisation, which sorts first).
-    current = re.fullmatch(r"system-(\d+)-link", os.readlink(PROFILES / "system"))
+    # Chasm selects it (not a specialisation, which sorts first). With boot
+    # counting, Chasm passes over it once it has no tries left.
     if current and settings["defaultCurrent"]:
         atomic_write(
             esp / "loader" / "loader.conf",

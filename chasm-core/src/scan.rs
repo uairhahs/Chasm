@@ -102,6 +102,8 @@ pub struct Found {
     /// A BLS entry's version, its title in a submenu once another
     /// generation is promoted over it.
     pub version: Option<String>,
+    /// A BLS entry's boot counter.
+    pub tries: Option<crate::bls::Tries>,
 }
 
 const FALLBACK_DIR: &str = "EFI\\BOOT";
@@ -530,6 +532,7 @@ impl Scanner<'_> {
             submenus,
             id: None,
             version: None,
+            tries: None,
         });
     }
 }

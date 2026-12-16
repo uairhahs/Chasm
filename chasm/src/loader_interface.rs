@@ -103,6 +103,12 @@ pub fn selected(ids: &[(String, Item)], item: Item) {
     }
 }
 
+/// `LoaderBootCountPath`: where the started entry's file is now that a
+/// try was counted (`\loader\entries\x+2-1.conf`).
+pub fn boot_count_path(path: &str) {
+    set("LoaderBootCountPath", &bli::encode(path));
+}
+
 /// A line for chasm.log describing the requests that were honoured.
 pub fn describe(r: &Requests) -> Vec<String> {
     let mut out = Vec::new();

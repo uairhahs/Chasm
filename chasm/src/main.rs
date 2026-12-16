@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod boot_count;
 mod disks;
 mod firmware_boot;
 mod loader_interface;
@@ -96,7 +97,12 @@ fn run() -> Result<(), String> {
         (config.timeout, config.direct_boot) = timeout.settings();
     }
     // An older generation as the default: its entry starts it instead.
-    let requested = requests.default.as_deref().and_then(|d| bli::find(&ids, d));
+    // A generation that used up its boot tries gives way to an older one.
+    let requested = requests
+        .default
+        .as_deref()
+        .and_then(|d| bli::find(&ids, d))
+        .map(|item| bli::usable_default(&config.entries, item));
     let requested = match requested {
         Some(Item::Sub(i, s)) => {
             bli::promote(&mut config.entries[i], s);
@@ -1426,6 +1432,23 @@ fn start(
                 _ => config.entries[entry_of(item)].boot(),
             };
             let loader = boot.loader.ok_or("entry has no loader")?;
+            let tries = match item {
+                Item::Sub(e, s) => config.entries[e].submenus[s].tries.as_ref(),
+                _ => config.entries[entry_of(item)].tries.as_ref(),
+            };
+            if let Some(tries) = tries {
+                // The entry file is where the entry was found: the named
+                // volume, else Chasm's own.
+                let volume = if boot.volume.is_empty() {
+                    firmware_boot::own_volume()
+                } else {
+                    find_volume(&boot.volume)
+                };
+                match volume {
+                    Some(v) => boot_count::count(v, tries, notes),
+                    None => notes.push("boot counting: the entry's volume is gone".into()),
+                }
+            }
             if !boot.volume.is_empty() {
                 // RefindPlus uses its own volume when the named one does not
                 // match; chasm also does when the loader is not there.

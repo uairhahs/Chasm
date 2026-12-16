@@ -73,8 +73,9 @@ don't report problems with Chasm to them.
 - **Windows:** started through the firmware (`BootNext`), so the TPM measurements match a native
   boot and BitLocker and attestation see no extra boot application.
 - **Legacy BIOS machines:** its own stage 1 in the MBR and OpenDuet as stage 2 (see NixOS below).
-- **NixOS and systemd:** a NixOS module, and systemd's Boot Loader Interface (`bootctl`,
-  `systemctl reboot --boot-loader-entry=`).
+- **NixOS and systemd:** a NixOS module, systemd's Boot Loader Interface (`bootctl`,
+  `systemctl reboot --boot-loader-entry=`), and automatic boot assessment: an entry with a boot
+  counter (`+3`) that never comes up healthy is passed over for the one before it.
 - **Every rEFInd/RefindPlus token is accepted.** What Chasm doesn't do is written to `chasm.log`
   and never stops the menu or a boot. [`COMPATIBILITY.md`](COMPATIBILITY.md) lists what is done,
   what isn't, and where Chasm differs on purpose.
@@ -172,8 +173,8 @@ with older generations in its submenu, and writes `loader/loader.conf`
 naming the current generation as the default. Options:
 `configurationLimit`, `installAsRemovable`, `defaultSelection`, `theme`,
 `extraFiles` (files to copy to the ESP, such as a UEFI shell for
-`showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`, and `bios`
-(below).
+`showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`,
+`bootCounting` and `bios` (both below).
 
 **Machines with only a legacy BIOS** (a VPS, an old PC):
 `boot.loader.chasm.bios = { enable = true; device = "/dev/vda"; }` installs
@@ -193,9 +194,18 @@ with it: `bootctl status` and `bootctl list` show Chasm and its entries,
 and so does `systemctl reboot --boot-loader-entry=`. An older generation
 chosen that way starts from the NixOS entry itself.
 
-Not yet: Secure Boot signing, initrd secrets (`boot.initrd.secrets`),
-boot counting.
+`boot.loader.chasm.bootCounting.enable` turns on systemd's
+[automatic boot assessment](https://systemd.io/AUTOMATIC_BOOT_ASSESSMENT/):
+a new generation gets `tries` starts (default 3) to reach
+`boot-complete.target`, after which `systemd-bless-boot` marks it good. Each
+start counts a try in the entry's file name (`+2-1`). A generation that runs
+out of tries is passed over, and Chasm starts the newest one that still has
+some. `boot.initrd.secrets` work too: each generation's initrd on the ESP
+gets its secrets appended at every switch.
 
-`nix flake check` runs two NixOS VM tests: a UEFI machine built with the
-module boots through Chasm, and a BIOS machine moves from GRUB to Chasm and
-boots through stage 1, OpenDuet and Chasm.
+Not yet: Secure Boot signing.
+
+`nix flake check` runs three NixOS VM tests: a UEFI machine built with the
+module boots through Chasm; a BIOS machine moves from GRUB to Chasm and
+boots through stage 1, OpenDuet and Chasm; and a machine with boot counting
+and an initrd secret rolls back from a generation that never comes up healthy.

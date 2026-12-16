@@ -231,6 +231,7 @@ pub fn entries(
                     submenus: f.submenus,
                     id: f.id,
                     version: f.version,
+                    tries: f.tries,
                     ..MenuEntry::default()
                 });
             }

@@ -38,7 +38,11 @@ fn main() -> Status {
     ));
     // What the boot manager reported through systemd's Boot Loader
     // Interface, as an OS would read it.
-    for name in [cstr16!("LoaderEntrySelected"), cstr16!("LoaderInfo")] {
+    for name in [
+        cstr16!("LoaderEntrySelected"),
+        cstr16!("LoaderInfo"),
+        cstr16!("LoaderBootCountPath"),
+    ] {
         if let Some(value) = loader_variable(name) {
             println!("chasm-payload {name}: {value}");
         }

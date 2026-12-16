@@ -316,7 +316,18 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       UAPI version comparison; then file name); entries with the same sort
       key, machine ID and title shown as one entry, older versions (NixOS
       generations) in its submenu
-- [ ] Boot counting (`+N-M` file name suffixes)
+- [x] Boot counting (`+N-M` file name suffixes), as systemd-boot does it:
+      the counter is left out of the entry's ID; starting the entry renames
+      its file (one try fewer left, one more done) and sets
+      `LoaderBootCountPath` for `systemd-bless-boot`; entries with no tries
+      left sort last, and a default naming one gives way to its menu entry
+      (`LoaderFeatures` bit `BOOT_COUNTING`). The module's
+      `bootCounting.enable` writes new entries with `+tries` and keeps an
+      entry's counter across switches (`vm/tests/boot_counting.rs`,
+      `nix/test-assessment.nix`)
+- [x] `boot.initrd.secrets`: the installer appends each generation's
+      secrets to its own copy of the initrd at every switch (as NixOS's
+      systemd-boot builder does)
 - [x] `\loader\loader.conf` `default` (an ID or glob) and `timeout`, on
       Chasm's own volume; the OS's variables override it. `@saved`,
       `@current` and `@default` are ignored
