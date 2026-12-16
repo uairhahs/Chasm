@@ -166,3 +166,124 @@ fn the_config_file_overrides_defaults() {
     let d = Conf::parse("");
     assert_eq!((d.esp, d.title.as_str()), (PathBuf::from("/boot"), "Linux"));
 }
+
+/// A UKI of `kver` from build `build` (same kernel, different contents).
+fn build(kver: &str, build: &str) -> Vec<u8> {
+    let mut img = uki(kver);
+    img.extend_from_slice(build.as_bytes());
+    img
+}
+
+fn kept(r: &Root, kver: &str) -> Vec<u8> {
+    fs::read(r.0.join(format!("esp/EFI/Linux/chasm-kept/{kver}.efi"))).unwrap()
+}
+
+/// Set `path`'s modification time `secs_ago` seconds in the past.
+fn age(r: &Root, path: &str, secs_ago: u64) {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+    fs::File::options()
+        .write(true)
+        .open(r.0.join(path))
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+#[test]
+fn a_rebuilt_uki_of_the_same_kernel_refreshes_its_kept_copy() {
+    // A rebuild (the initramfs module installed or upgraded, DKMS, ...)
+    // keeps the kernel version; the kept copy must follow it, or snapshot
+    // boots run the old initramfs.
+    let r = Root::new("rebuild");
+    r.file(
+        "esp/EFI/Linux/cachyos.efi",
+        &build("6.18.2-2-cachyos", "old"),
+    )
+    .snapshot(12, &["6.18.2-2-cachyos"]);
+    age(&r, "esp/EFI/Linux/cachyos.efi", 60);
+    sync(&r.conf(), &plenty).unwrap();
+    r.file(
+        "esp/EFI/Linux/cachyos.efi",
+        &build("6.18.2-2-cachyos", "new"),
+    );
+    let report = sync(&r.conf(), &plenty).unwrap();
+    assert_eq!(
+        kept(&r, "6.18.2-2-cachyos"),
+        build("6.18.2-2-cachyos", "new")
+    );
+    assert_eq!(report.copied, ["6.18.2-2-cachyos"]);
+    // Nothing changed: nothing is copied again.
+    let report = sync(&r.conf(), &plenty).unwrap();
+    assert!(report.copied.is_empty(), "{:?}", report.copied);
+}
+
+#[test]
+fn of_two_builds_of_a_kernel_the_newest_is_kept() {
+    let r = Root::new("newest");
+    r.file("esp/EFI/Linux/a.efi", &build("6.18.2-2-cachyos", "old"))
+        .file("esp/EFI/Linux/b.efi", &build("6.18.2-2-cachyos", "new"))
+        .snapshot(12, &["6.18.2-2-cachyos"]);
+    age(&r, "esp/EFI/Linux/a.efi", 60);
+    sync(&r.conf(), &plenty).unwrap();
+    assert_eq!(
+        kept(&r, "6.18.2-2-cachyos"),
+        build("6.18.2-2-cachyos", "new")
+    );
+    // The other way round too (the listing order must not matter).
+    let r = Root::new("newest2");
+    r.file("esp/EFI/Linux/a.efi", &build("6.18.2-2-cachyos", "new"))
+        .file("esp/EFI/Linux/b.efi", &build("6.18.2-2-cachyos", "old"))
+        .snapshot(12, &["6.18.2-2-cachyos"]);
+    age(&r, "esp/EFI/Linux/b.efi", 60);
+    sync(&r.conf(), &plenty).unwrap();
+    assert_eq!(
+        kept(&r, "6.18.2-2-cachyos"),
+        build("6.18.2-2-cachyos", "new")
+    );
+}
+
+#[test]
+fn a_fallback_uki_is_kept_only_when_no_other_uki_has_its_kernel() {
+    // After a same-version rebuild the fallback is the older build, but
+    // FAT keeps times to 2 s, so both can carry the same time.
+    let r = Root::new("fallback");
+    r.file(
+        "esp/EFI/Linux/cachyos-fallback.efi",
+        &build("6.18.2-2-cachyos", "old"),
+    )
+    .file(
+        "esp/EFI/Linux/cachyos.efi",
+        &build("6.18.2-2-cachyos", "new"),
+    )
+    .snapshot(12, &["6.18.2-2-cachyos"]);
+    let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(500_000);
+    for f in ["cachyos-fallback.efi", "cachyos.efi"] {
+        fs::File::options()
+            .write(true)
+            .open(r.0.join("esp/EFI/Linux").join(f))
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    sync(&r.conf(), &plenty).unwrap();
+    assert_eq!(
+        kept(&r, "6.18.2-2-cachyos"),
+        build("6.18.2-2-cachyos", "new")
+    );
+    // A kernel only a fallback UKI still has is kept from it.
+    let r = Root::new("fallback-only");
+    r.file(
+        "esp/EFI/Linux/cachyos-fallback.efi",
+        &build("6.18.1-1-cachyos", "prev"),
+    )
+    .file(
+        "esp/EFI/Linux/cachyos.efi",
+        &build("6.18.2-2-cachyos", "new"),
+    )
+    .snapshot(12, &["6.18.1-1-cachyos"]);
+    sync(&r.conf(), &plenty).unwrap();
+    assert_eq!(
+        kept(&r, "6.18.1-1-cachyos"),
+        build("6.18.1-1-cachyos", "prev")
+    );
+}
