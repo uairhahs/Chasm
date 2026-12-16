@@ -116,6 +116,9 @@ Once booted, `snapper rollback` makes the snapshot permanent.
 - [x] A kept UKI follows rebuilds of its kernel version: each sync copies
       the newest installed UKI of a needed kernel again when it differs from
       the kept copy (the initramfs module installed or upgraded, DKMS, ...).
+      A UKI named as a fallback counts only when no other UKI has its
+      kernel version: after a same-version rebuild it is the older build,
+      and FAT's 2-second times can't tell the two apart
       A kernel whose UKI is gone keeps the copy it has: one kept before the
       package was installed has no generator, and its snapshots boot the
       normal root

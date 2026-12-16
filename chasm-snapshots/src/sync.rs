@@ -117,9 +117,10 @@ fn snapshots(conf: &Conf) -> Vec<Snapshot> {
 }
 
 /// (path relative to the ESP, kernel version) of each UKI in `EFI/Linux`,
-/// newest first: of two builds of one kernel (after a same-version
-/// rebuild, the fallback UKI is the older one), the first is the one to
-/// keep.
+/// in the order to prefer them when several have one kernel version:
+/// UKIs named as a fallback last (after a same-version rebuild the
+/// fallback is the older build, and FAT keeps times only to 2 s, so the
+/// two often carry the same time), then newest first, then by name.
 fn ukis(esp: &Path) -> Vec<(String, String)> {
     let dir = esp.join("EFI/Linux");
     let mut found: Vec<(std::time::SystemTime, String, String)> = names(&dir)
@@ -132,7 +133,13 @@ fn ukis(esp: &Path) -> Vec<(String, String)> {
             Some((modified, format!("EFI/Linux/{n}"), kver))
         })
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let fallback = |path: &str| path.to_ascii_lowercase().contains("fallback");
+    found.sort_by(|a, b| {
+        fallback(&a.1)
+            .cmp(&fallback(&b.1))
+            .then_with(|| b.0.cmp(&a.0))
+            .then_with(|| a.1.cmp(&b.1))
+    });
     found
         .into_iter()
         .map(|(_, path, kver)| (path, kver))

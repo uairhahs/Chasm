@@ -219,18 +219,11 @@ fn a_rebuilt_uki_of_the_same_kernel_refreshes_its_kept_copy() {
 
 #[test]
 fn of_two_builds_of_a_kernel_the_newest_is_kept() {
-    // After a same-version rebuild the fallback UKI is the older build.
     let r = Root::new("newest");
-    r.file(
-        "esp/EFI/Linux/cachyos-fallback.efi",
-        &build("6.18.2-2-cachyos", "old"),
-    )
-    .file(
-        "esp/EFI/Linux/cachyos.efi",
-        &build("6.18.2-2-cachyos", "new"),
-    )
-    .snapshot(12, &["6.18.2-2-cachyos"]);
-    age(&r, "esp/EFI/Linux/cachyos-fallback.efi", 60);
+    r.file("esp/EFI/Linux/a.efi", &build("6.18.2-2-cachyos", "old"))
+        .file("esp/EFI/Linux/b.efi", &build("6.18.2-2-cachyos", "new"))
+        .snapshot(12, &["6.18.2-2-cachyos"]);
+    age(&r, "esp/EFI/Linux/a.efi", 60);
     sync(&r.conf(), &plenty).unwrap();
     assert_eq!(
         kept(&r, "6.18.2-2-cachyos"),
@@ -238,19 +231,59 @@ fn of_two_builds_of_a_kernel_the_newest_is_kept() {
     );
     // The other way round too (the listing order must not matter).
     let r = Root::new("newest2");
-    r.file(
-        "esp/EFI/Linux/cachyos-fallback.efi",
-        &build("6.18.2-2-cachyos", "new"),
-    )
-    .file(
-        "esp/EFI/Linux/cachyos.efi",
-        &build("6.18.2-2-cachyos", "old"),
-    )
-    .snapshot(12, &["6.18.2-2-cachyos"]);
-    age(&r, "esp/EFI/Linux/cachyos.efi", 60);
+    r.file("esp/EFI/Linux/a.efi", &build("6.18.2-2-cachyos", "new"))
+        .file("esp/EFI/Linux/b.efi", &build("6.18.2-2-cachyos", "old"))
+        .snapshot(12, &["6.18.2-2-cachyos"]);
+    age(&r, "esp/EFI/Linux/b.efi", 60);
     sync(&r.conf(), &plenty).unwrap();
     assert_eq!(
         kept(&r, "6.18.2-2-cachyos"),
         build("6.18.2-2-cachyos", "new")
+    );
+}
+
+#[test]
+fn a_fallback_uki_is_kept_only_when_no_other_uki_has_its_kernel() {
+    // After a same-version rebuild the fallback is the older build, but
+    // FAT keeps times to 2 s, so both can carry the same time.
+    let r = Root::new("fallback");
+    r.file(
+        "esp/EFI/Linux/cachyos-fallback.efi",
+        &build("6.18.2-2-cachyos", "old"),
+    )
+    .file(
+        "esp/EFI/Linux/cachyos.efi",
+        &build("6.18.2-2-cachyos", "new"),
+    )
+    .snapshot(12, &["6.18.2-2-cachyos"]);
+    let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(500_000);
+    for f in ["cachyos-fallback.efi", "cachyos.efi"] {
+        fs::File::options()
+            .write(true)
+            .open(r.0.join("esp/EFI/Linux").join(f))
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    sync(&r.conf(), &plenty).unwrap();
+    assert_eq!(
+        kept(&r, "6.18.2-2-cachyos"),
+        build("6.18.2-2-cachyos", "new")
+    );
+    // A kernel only a fallback UKI still has is kept from it.
+    let r = Root::new("fallback-only");
+    r.file(
+        "esp/EFI/Linux/cachyos-fallback.efi",
+        &build("6.18.1-1-cachyos", "prev"),
+    )
+    .file(
+        "esp/EFI/Linux/cachyos.efi",
+        &build("6.18.2-2-cachyos", "new"),
+    )
+    .snapshot(12, &["6.18.1-1-cachyos"]);
+    sync(&r.conf(), &plenty).unwrap();
+    assert_eq!(
+        kept(&r, "6.18.1-1-cachyos"),
+        build("6.18.1-1-cachyos", "prev")
     );
 }
