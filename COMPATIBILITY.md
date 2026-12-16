@@ -58,8 +58,11 @@ a VM test for anything visible from outside.
       loses them (the sample config's "fallback initramfs" entry would boot
       without `root=`); Chasm follows the docs and starts from the whole entry
 - [ ] `graphics` read; its effect comes with `use_graphics_for` below
-- [ ] Token aliases (`renderer_text`/`text_renderer`, `don't_scan_*`,
-      `disable_bootlogo*` for `disable_exitlogo*`, ...) applied like their main name
+- [x] Token aliases (`renderer_text`/`text_renderer`, `don't_scan_*`,
+      `disable_bootlogo*` for `disable_exitlogo*`, ...) work like their main
+      name: the same settings, or the same log line where Chasm doesn't act
+      on either (every group RefindPlus's parser compares in one condition,
+      checked by `chasm-core/tests/tokens.rs`)
 
 ### Scanning (`scanfor`)
 
