@@ -12,7 +12,7 @@ const NON_VOLATILE: u32 = 0x1;
 /// An efivarfs variable's contents (4 attribute bytes, then the value),
 /// or `None` if it doesn't exist.
 ///
-/// Some firmware (Insyde, seen on a Legion Go 2) lists only a few
+/// Some firmware (an Insyde one, for example) lists only a few
 /// variables to Linux, so efivarfs has no file for most of them, Chasm's
 /// included. Opening the missing file read-write creates an in-memory
 /// entry (nothing is written to the firmware), and reading through that
