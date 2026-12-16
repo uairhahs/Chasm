@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/uairhahs/chasm/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/uairhahs/chasm/ci.yml?branch=chasm&amp;label=CI&amp;style=flat-square"></a>
+  <a href="https://github.com/uairhahs/chasm/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/uairhahs/chasm/ci.yml?branch=main&amp;label=CI&amp;style=flat-square"></a>
   <a href="https://github.com/uairhahs/chasm/tags"><img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-A88BFA?style=flat-square"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 2024 edition" src="https://img.shields.io/badge/rust-2024%20edition-2A2433?style=flat-square&amp;logo=rust&amp;logoColor=white"></a>
   <a href="#what-it-does"><img alt="x86_64 UEFI and BIOS" src="https://img.shields.io/badge/x86__64-UEFI%20%7C%20BIOS-7C5CF0?style=flat-square"></a>
@@ -122,10 +122,22 @@ cargo build --release --target x86_64-unknown-uefi -p chasm
 `uv` (the firmware-variable tests run virt-firmware through `uvx`), `sbsign` and `openssl` (the
 Secure Boot tests), and `nix-build`, which builds EDK2's USB mouse driver (OVMF doesn't ship one), a software TPM and the
 BIOS boot code, and fetches the pinned RefindPlus release the differential tests compare Chasm
-with. `nix flake check` adds the NixOS VM tests.
+with. CI runs them with the flake's pinned QEMU (`vm-qemu`, 9.2; 11.1 stalls the measured-boot
+test under load):
+
+```sh
+nix shell .#vm-qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool -c cargo test -p chasm-vm
+```
+
+`nix flake check` adds the NixOS VM tests.
 
 Lints: `cargo clippy` (pedantic, `-D warnings`) with `--all-targets` for the host crates, and with
 `--target x86_64-unknown-uefi` for `chasm` and `chasm-payload`.
+
+## Branches
+
+Pull requests go to `dev`, the default branch. `main` takes changes only by merging `dev` into it,
+so `main` is what has been tried; follow `main` to install, `dev` for the latest.
 
 ## Install
 
@@ -148,7 +160,7 @@ of systemd-boot:
 
 ```nix
 {
-  inputs.chasm.url = "github:uairhahs/chasm";
+  inputs.chasm.url = "github:uairhahs/chasm/main";
 
   outputs = { nixpkgs, chasm, ... }: {
     nixosConfigurations.example = nixpkgs.lib.nixosSystem {

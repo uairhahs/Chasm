@@ -6,7 +6,7 @@
 //! prints SHA-256 PCRs 0-7 and the event log as it starts.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chasm_vm::{Esp, Options, Scratch, Vm, efi, preset_vars_with, signed, signed_by_vendor};
 
@@ -66,7 +66,33 @@ fn windows_entry() -> Vec<u8> {
 /// Boot the same disks and NVRAM; `boot_next` presets `BootNext` to the
 /// Windows entry, as if the firmware had been told to start it directly.
 /// Returns PCR number -> SHA-256 digest as the "Windows" payload saw them.
+///
+/// A boot that brings no PCRs is tried again in a fresh VM, three tries in
+/// all. Under heavy host load (a CI runner, or many VMs on few cores) QEMU
+/// 11.1 with swtpm now and then never delivers an answer swtpm did send:
+/// the firmware's log stops at a TPM command (it waits up to 90 s), or
+/// OVMF logs "Tpm2 is not ready for command!" and spins on a failed ASSERT
+/// in `Tcg2Dxe` (QEMU's OVMF is a debug build). It happens in the native
+/// boot too, where Chasm never runs. Each try keeps its firmware and swtpm
+/// logs in its scratch directory (`CHASM_VM_KEEP=1`).
 fn pcrs(name: &str, config: &str, boot_next: bool) -> BTreeMap<u32, String> {
+    for attempt in 1..=3 {
+        match boot_for_pcrs(&format!("{name}-{attempt}"), config, boot_next) {
+            Ok(pcrs) => return pcrs,
+            Err(why) if attempt < 3 => eprintln!("{name}: no PCRs; booting again\n{why}"),
+            Err(why) => panic!("{name}: no PCRs in three tries\n{why}"),
+        }
+    }
+    unreachable!()
+}
+
+/// One boot for [`pcrs`]; on failure, the serial console and the end of
+/// the firmware's log.
+fn boot_for_pcrs(
+    name: &str,
+    config: &str,
+    boot_next: bool,
+) -> Result<BTreeMap<u32, String>, String> {
     let scratch = Scratch::new(name);
     Esp::new()
         .copy(
@@ -83,17 +109,36 @@ fn pcrs(name: &str, config: &str, boot_next: bool) -> BTreeMap<u32, String> {
         .copy("EFI/BOOT/BOOTX64.EFI", &signed(&efi("chasm")))
         .file("EFI/BOOT/config.conf", config);
     let mut vm = Vm::boot(&scratch, &esp, options());
-    let line = vm.wait_for("chasm-payload pcrs:", Duration::from_secs(90));
+    let firmware_log = || {
+        let log = std::fs::read(scratch.path().join("firmware.log")).unwrap_or_default();
+        String::from_utf8_lossy(&log).into_owned()
+    };
+    let began = Instant::now();
+    let line = loop {
+        if let Some(line) = vm.wait_for("chasm-payload pcrs:", Duration::from_secs(1)) {
+            break line;
+        }
+        let log = firmware_log();
+        // A failed ASSERT halts the firmware for good: no need to wait.
+        if log.contains("ASSERT") || began.elapsed() > Duration::from_secs(90) {
+            let tail: Vec<&str> = log.lines().rev().take(15).collect();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+            return Err(format!(
+                "serial:\n{}\nfirmware log, last lines:\n{tail}",
+                vm.serial()
+            ));
+        }
+    };
     vm.wait_exit(Duration::from_secs(10));
-    let line = line.unwrap_or_else(|| panic!("{name}: no PCRs\n{}", vm.serial()));
-    line.trim()
+    Ok(line
+        .trim()
         .trim_start_matches("chasm-payload pcrs: ")
         .split(' ')
         .map(|p| {
             let (n, d) = p.split_once('=').unwrap();
             (n.parse().unwrap(), d.to_owned())
         })
-        .collect()
+        .collect())
 }
 
 fn config(extra: &str) -> String {

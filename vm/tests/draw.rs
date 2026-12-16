@@ -109,17 +109,34 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
             .filter(|&(x, y)| s.pixel(x, y) == [255, 0, 255])
             .count()
     };
-    for step in [40, -90] {
+    // Chasm ignores pointer input for its first 300 ms of menu and shows
+    // the pointer only after 40 px of movement; on a slow host both moves
+    // of a fixed pair can fall in that window. Move until it shows.
+    let start = std::time::Instant::now();
+    let mut step = 40;
+    let shown = loop {
         vm.input(&[&rel("x", step), &rel("y", step)]);
         std::thread::sleep(Duration::from_millis(300));
-    }
-    let shot = screen_until(&mut vm, &scratch, |s| magenta(s) > 0);
+        if let Some(shot) = vm.screenshot(&scratch)
+            && magenta(&shot) > 0
+        {
+            break shot;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the pointer never showed"
+        );
+        step = -step;
+    };
     let size = (
-        i32::try_from(shot.width).unwrap(),
-        i32::try_from(shot.height).unwrap(),
+        i32::try_from(shown.width).unwrap(),
+        i32::try_from(shown.height).unwrap(),
     );
-    let pointer = layout(size, 1, 0, None).pointer;
-    assert_eq!(magenta(&shot), (pointer * pointer) as usize);
+    let pointer = (layout(size, 1, 0, None).pointer.pow(2)) as usize;
+    // Moving again must leave exactly one pointer: none left behind.
+    vm.input(&[&rel("x", -90), &rel("y", -90)]);
+    let shot = screen_until(&mut vm, &scratch, |s| magenta(s) == pointer);
+    assert_eq!(magenta(&shot), pointer);
 }
 
 /// Two entries with icons; `bravo_loader` is Bravo's loader, chosen by a
