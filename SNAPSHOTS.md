@@ -113,10 +113,12 @@ Once booted, `snapper rollback` makes the snapshot permanent.
       variables from efivarfs's listing, `ChasmRootSubvol` included, so the
       generator reads it by name (opening the missing file read-write asks
       the firmware); before that, the snapshot boot came up on the normal root
-- [ ] Refresh a kept UKI when the installed UKI of the same kernel version
-      changes. Today a kernel version's copy is made once: one kept from a
-      UKI built before the package was installed has no generator, or an
-      old one, and its snapshots boot the normal root
+- [x] A kept UKI follows rebuilds of its kernel version: each sync copies
+      the newest installed UKI of a needed kernel again when it differs from
+      the kept copy (the initramfs module installed or upgraded, DKMS, ...).
+      A kernel whose UKI is gone keeps the copy it has: one kept before the
+      package was installed has no generator, and its snapshots boot the
+      normal root
 
 ## Tests
 
