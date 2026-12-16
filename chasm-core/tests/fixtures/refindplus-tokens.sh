@@ -9,7 +9,7 @@ if [[ $# -gt 0 ]]; then src="$(cat "$1")"; else src="$(git show c-chasm-final:Ma
 # Tokens in `MyStriCmp (TokenList[0], L"...")` between the first `start` and
 # the next `end` after it, in order, without repeats.
 section() {
-    START="$1" END="$2" awk '
+	START="$1" END="$2" awk '
         BEGIN { RS = "\0" }
         {
             from = index($0, ENVIRON["START"]); rest = substr($0, from)
@@ -26,8 +26,8 @@ echo "[main]"
 section "VOID ReadConfig (" "} // VOID ReadConfig()"
 echo "[stanza]"
 {
-    section "LOADER_ENTRY * InitializeStanza (" "} // static LOADER_ENTRY"
-    section "BOOLEAN AddSubmenu (" "} // static BOOLEAN AddSubmenu()"
-    section "BOOLEAN GetIsDisabled (" "REFIT_VOLUME * GetStanzaVolume ("
-    section "REFIT_VOLUME * GetStanzaVolume (" "BOOLEAN AddSubmenu ("
+	section "LOADER_ENTRY * InitializeStanza (" "} // static LOADER_ENTRY"
+	section "BOOLEAN AddSubmenu (" "} // static BOOLEAN AddSubmenu()"
+	section "BOOLEAN GetIsDisabled (" "REFIT_VOLUME * GetStanzaVolume ("
+	section "REFIT_VOLUME * GetStanzaVolume (" "BOOLEAN AddSubmenu ("
 } | awk '!seen[$0]++'
