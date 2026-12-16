@@ -40,6 +40,35 @@ fn the_refindplus_token_lists_are_found() {
     assert!(top.contains(&"timeout") && top.contains(&"menuentry"));
 }
 
+/// Every name in an alias group (RefindPlus compares them in one
+/// condition) has the same effect as the others, whatever its value: the
+/// same settings, and the same log reason when Chasm doesn't act on it.
+#[test]
+fn every_refindplus_alias_works_like_its_main_name() {
+    let groups = refindplus_tokens("aliases");
+    assert!(groups.len() > 20, "{groups:?}");
+    for group in groups {
+        let names: Vec<&str> = group.split(' ').collect();
+        assert!(names.len() > 1, "{group}");
+        for value in ["", " 1", " false", " foo,bar", " \\EFI\\x 2"] {
+            let outcome = |name: &str| {
+                let mut config = parse(&format!("{name}{value}\n"));
+                let why: Vec<Ignored> = config.ignored.drain(..).map(|(_, w)| w).collect();
+                (config, why)
+            };
+            let main = outcome(names[0]);
+            for alias in &names[1..] {
+                assert_eq!(
+                    outcome(alias),
+                    main,
+                    "{alias}{value} vs {}{value}",
+                    names[0]
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn every_refindplus_token_in_the_main_file_is_recognised() {
     for token in refindplus_tokens("main") {
