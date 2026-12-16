@@ -174,7 +174,7 @@ naming the current generation as the default. Options:
 `configurationLimit`, `installAsRemovable`, `defaultSelection`, `theme`,
 `extraFiles` (files to copy to the ESP, such as a UEFI shell for
 `showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`,
-`bootCounting` and `bios` (both below).
+`bootCounting`, `secureBoot` and `bios` (all below).
 
 **Machines with only a legacy BIOS** (a VPS, an old PC):
 `boot.loader.chasm.bios = { enable = true; device = "/dev/vda"; }` installs
@@ -203,9 +203,27 @@ out of tries is passed over, and Chasm starts the newest one that still has
 some. `boot.initrd.secrets` work too: each generation's initrd on the ESP
 gets its secrets appended at every switch.
 
-Not yet: Secure Boot signing.
+**Secure Boot** works as it does on Fedora and Ubuntu, through shim:
+`boot.loader.chasm.secureBoot.enable = true`. The firmware starts
+Fedora's shim, which Microsoft signed, so firmware with the usual keys
+accepts it. shim starts Chasm, and shim checks Chasm and every kernel
+against the Machine Owner Keys (MOKs) enrolled in it. On the first install
+the module makes the machine's MOK in `/var/lib/chasm/mok` (`keyDir`) and
+signs Chasm and the kernels with it at every switch. Enroll it once,
+before turning Secure Boot on in the firmware:
 
-`nix flake check` runs three NixOS VM tests: a UEFI machine built with the
+```sh
+sudo mokutil --import /var/lib/chasm/mok/mok.der   # asks for a one-time password
+reboot                                             # MokManager: Enroll MOK, then that password
+```
+
+As with GRUB under shim, initrds and kernel command lines aren't checked.
+Keep `keyDir` (back it up): with a new key, every signed file changes.
+Chasm carries an SBAT section, which shim requires of what it starts.
+
+`nix flake check` runs four NixOS VM tests: a UEFI machine built with the
 module boots through Chasm; a BIOS machine moves from GRUB to Chasm and
-boots through stage 1, OpenDuet and Chasm; and a machine with boot counting
-and an initrd secret rolls back from a generation that never comes up healthy.
+boots through stage 1, OpenDuet and Chasm; a machine with boot counting
+and an initrd secret rolls back from a generation that never comes up
+healthy; and a machine with Microsoft's keys boots with Secure Boot on
+through Fedora's shim and Chasm, and refuses a kernel that isn't signed.

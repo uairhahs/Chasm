@@ -31,6 +31,14 @@ let
       config = configText;
       defaultCurrent = cfg.defaultSelection == null;
       bootCountingTries = if cfg.bootCounting.enable then cfg.bootCounting.tries else null;
+      secureBoot =
+        if cfg.secureBoot.enable then
+          {
+            shim = "${cfg.secureBoot.shim}/share/shim";
+            inherit (cfg.secureBoot) keyDir;
+          }
+        else
+          null;
       extraFiles = lib.mapAttrs (_: file: "${file}") cfg.extraFiles;
       bios =
         if cfg.bios.enable then
@@ -61,6 +69,8 @@ let
         pkgs.coreutils
         pkgs.util-linux
         pkgs.efibootmgr
+        pkgs.openssl
+        pkgs.sbsigntool
       ]
     }:$PATH
     exec ${installer}/bin/install-chasm ${settings} "$@"
@@ -152,6 +162,36 @@ in
       };
     };
 
+    secureBoot = {
+      enable = lib.mkEnableOption ''
+        booting with Secure Boot on, through shim, as Fedora and Ubuntu do.
+        The firmware starts shim (signed by Microsoft, so firmware with the
+        usual keys accepts it), shim starts Chasm, and shim checks Chasm and
+        every kernel against the Machine Owner Keys (MOKs) enrolled in it.
+        On the first install the module makes this machine's MOK in
+        `keyDir` and signs Chasm and the kernels with it at every switch.
+        Enroll it once, before turning Secure Boot on: run
+        `mokutil --import <keyDir>/mok.der` (it asks for a one-time
+        password), reboot, and confirm it in MokManager. Initrds and kernel
+        command lines are not checked, as with GRUB under shim
+      '';
+      shim = lib.mkOption {
+        type = lib.types.package;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.shim-fedora;
+        defaultText = lib.literalExpression "chasm.packages.\${system}.shim-fedora";
+        description = "A signed shim: share/shim/shimx64.efi and mmx64.efi (MokManager).";
+      };
+      keyDir = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/chasm/mok";
+        description = ''
+          Where this machine's MOK lives (mok.key, readable by root only;
+          mok.crt; mok.der for mokutil). Made on the first install if
+          missing; keep it, or every signed file changes key.
+        '';
+      };
+    };
+
     bootCounting = {
       enable = lib.mkEnableOption ''
         automatic boot assessment (https://systemd.io/AUTOMATIC_BOOT_ASSESSMENT/),
@@ -185,6 +225,10 @@ in
       {
         assertion = pkgs.stdenv.hostPlatform.isx86_64;
         message = "boot.loader.chasm: Chasm is built for x86_64 UEFI only.";
+      }
+      {
+        assertion = !(cfg.bios.enable && cfg.secureBoot.enable);
+        message = "boot.loader.chasm: a BIOS machine has no Secure Boot.";
       }
       {
         assertion = cfg.bios.enable -> !efi.canTouchEfiVariables;

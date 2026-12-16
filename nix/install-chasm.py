@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -123,6 +124,79 @@ def entry_text(generation, spec, title, machine_id, built, esp_names):
     return "\n".join(lines) + "\n"
 
 
+class Signer:
+    """Secure Boot through shim: signs EFI programs with the machine's
+    Machine Owner Key (made on first use in `key_dir`, for the owner to
+    enroll with mokutil). sbsign stamps the time, so a file is signed again
+    only when its source or the key changed (recorded in `manifest`)."""
+
+    def __init__(self, esp: Path, key_dir: Path, manifest: Path):
+        self.esp = esp
+        self.key = key_dir / "mok.key"
+        self.crt = key_dir / "mok.crt"
+        self.der = key_dir / "mok.der"
+        make_mok(key_dir, self.key, self.crt, self.der)
+        self.fingerprint = hashlib.sha256(self.der.read_bytes()).hexdigest()
+        self.manifest = manifest
+        self.signed = json.loads(manifest.read_text()) if manifest.exists() else {}
+        self.kept = {}
+
+    def install(self, src: Path, dest: Path) -> None:
+        name = str(dest.relative_to(self.esp))
+        record = [str(src), self.fingerprint]
+        if not (dest.exists() and self.signed.get(name) == record and self.verifies(dest)):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(f".{dest.name}.tmp")
+            subprocess.run(
+                ["sbsign", "--key", str(self.key), "--cert", str(self.crt),
+                 "--output", str(tmp), str(src)],
+                check=True, capture_output=True,
+            )
+            with open(tmp, "rb+") as f:
+                os.fsync(f.fileno())
+            os.replace(tmp, dest)
+        self.kept[name] = record
+
+    def verifies(self, path: Path) -> bool:
+        """`path` carries a signature by the MOK (a file replaced since it
+        was signed, or damaged, is signed again)."""
+        return subprocess.run(
+            ["sbverify", "--cert", str(self.crt), str(path)], capture_output=True,
+        ).returncode == 0
+
+    def save(self) -> None:
+        atomic_write(self.manifest, json.dumps(self.kept, indent=1, sort_keys=True).encode())
+
+
+def make_mok(key_dir: Path, key: Path, crt: Path, der: Path) -> None:
+    """A Machine Owner Key for this machine, unless there is one: an RSA
+    key (root only) and its certificate, PEM and DER (for mokutil)."""
+    if der.exists() and key.exists():
+        return
+    key_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(key_dir, 0o700)
+    old = os.umask(0o077)
+    try:
+        subprocess.run(
+            ["openssl", "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-sha256", "-days", "36500",
+             "-subj", f"/CN=Chasm MOK for {socket.gethostname()}/",
+             "-keyout", str(key), "-out", str(crt)],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["openssl", "x509", "-in", str(crt), "-outform", "DER", "-out", str(der)],
+            check=True, capture_output=True,
+        )
+    finally:
+        os.umask(old)
+    print(
+        f"install-chasm: made a Machine Owner Key. Enroll it before turning Secure Boot on: "
+        f"mokutil --import {der}, then confirm it in MokManager at the next boot",
+        file=sys.stderr,
+    )
+
+
 def esp_device(esp: Path):
     """(disk, partition number) holding the ESP, for efibootmgr."""
     source = subprocess.run(
@@ -149,6 +223,23 @@ def register(esp: Path, label: str, loader: str) -> None:
          "--loader", loader, "--label", label],
         check=True,
     )
+
+
+def unregister(label: str, loader: str) -> None:
+    """Remove firmware boot entries named `label` that start `loader` (the
+    loader Chasm no longer uses, when Secure Boot is turned on or off)."""
+    listing = subprocess.run(
+        ["efibootmgr", "--verbose"], check=True, capture_output=True, text=True
+    ).stdout
+    for line in listing.splitlines():
+        m = re.match(r"Boot([0-9A-Fa-f]{4})\*?\s+([^\t]*)\t?", line)
+        if not m or m.group(2).strip() != label:
+            continue
+        if loader.lower() in line.lower().replace("/", "\\"):
+            subprocess.run(
+                ["efibootmgr", "--quiet", "--bootnum", m.group(1), "--delete-bootnum"],
+                check=True,
+            )
 
 
 def esp_path(esp: Path, relative: str) -> Path:
@@ -236,16 +327,34 @@ def main() -> None:
     settings = json.loads(Path(sys.argv[1]).read_text())
     esp = Path(settings["efiSysMountPoint"])
     bios = settings.get("bios")
+    secure = settings.get("secureBoot")
     # OpenDuet starts only EFI/OC/OpenCore.efi.
     chasm_dir = esp / "EFI" / ("OC" if bios else "chasm")
-    chasm_file = "OpenCore.efi" if bios else "chasm_x64.efi"
     nixos_dir = esp / "EFI" / "nixos"
     entries_dir = esp / "loader" / "entries"
+    efi = Path(settings["efi"])
+    removable = esp / "EFI" / "BOOT"
 
-    # Chasm, its config and theme.
-    atomic_copy(Path(settings["efi"]), chasm_dir / chasm_file)
-    if settings["installAsRemovable"]:
-        atomic_copy(Path(settings["efi"]), esp / "EFI" / "BOOT" / "BOOTX64.EFI")
+    # Chasm (with Secure Boot: shim, which starts Chasm as its second
+    # stage, grubx64.efi, signed with the MOK), its config and theme.
+    signer = None
+    if bios:
+        atomic_copy(efi, chasm_dir / "OpenCore.efi")
+    elif secure:
+        signer = Signer(esp, Path(secure["keyDir"]), chasm_dir / "signed.json")
+        shim = Path(secure["shim"])
+        for d in [chasm_dir] + ([removable] if settings["installAsRemovable"] else []):
+            atomic_copy(shim / "shimx64.efi", d / ("BOOTX64.EFI" if d == removable else "shimx64.efi"))
+            atomic_copy(shim / "mmx64.efi", d / "mmx64.efi")
+            signer.install(efi, d / "grubx64.efi")
+        (chasm_dir / "chasm_x64.efi").unlink(missing_ok=True)
+    else:
+        atomic_copy(efi, chasm_dir / "chasm_x64.efi")
+        if settings["installAsRemovable"]:
+            atomic_copy(efi, removable / "BOOTX64.EFI")
+        # What Secure Boot left, if it was on.
+        for name in ("shimx64.efi", "mmx64.efi", "grubx64.efi", "signed.json"):
+            (chasm_dir / name).unlink(missing_ok=True)
     atomic_write(chasm_dir / "config.conf", settings["config"].encode())
     if settings.get("theme"):
         theme = chasm_dir / "themes" / "nixos"
@@ -278,7 +387,11 @@ def main() -> None:
                 spec["kernel"]: store_file_name(spec["kernel"]),
                 spec["initrd"]: initrd_name(spec["initrd"], spec.get("initrdSecrets")),
             }
-            atomic_copy(Path(spec["kernel"]), nixos_dir / esp_names[spec["kernel"]])
+            # Under shim, the kernel must be signed with the MOK too.
+            if signer:
+                signer.install(Path(spec["kernel"]), nixos_dir / esp_names[spec["kernel"]])
+            else:
+                atomic_copy(Path(spec["kernel"]), nixos_dir / esp_names[spec["kernel"]])
             if spec.get("initrdSecrets"):
                 write_initrd_with_secrets(
                     Path(spec["initrd"]), spec["initrdSecrets"],
@@ -314,10 +427,17 @@ def main() -> None:
         # default_selection decides; a loader.conf default would override it.
         (esp / "loader" / "loader.conf").unlink(missing_ok=True)
 
+    if signer:
+        signer.save()
+
     if bios:
         install_bios(bios["device"], Path(bios["files"]))
     elif settings["canTouchEfiVariables"]:
-        register(esp, "Chasm", "\\EFI\\chasm\\chasm_x64.efi")
+        loaders = ["\\EFI\\chasm\\chasm_x64.efi", "\\EFI\\chasm\\shimx64.efi"]
+        if secure:
+            loaders.reverse()
+        register(esp, "Chasm", loaders[0])
+        unregister("Chasm", loaders[1])
 
     os.sync()
 

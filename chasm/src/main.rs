@@ -55,6 +55,24 @@ const SETTLE_MS: u32 = 300;
 /// How long the screenshot notice stays up, in polls.
 const NOTICE_POLLS: u32 = 150;
 
+/// SBAT metadata (<https://github.com/rhboot/shim/blob/main/SBAT.md>): shim
+/// refuses to start a second stage without it, and its revocations are by
+/// these generation numbers. Raise Chasm's generation (the `1` after
+/// `chasm,`) only when a security fix must revoke older builds.
+const SBAT_CSV: &str = concat!(
+    "sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md\n",
+    "chasm,1,Chasm,chasm,",
+    env!("CARGO_PKG_VERSION"),
+    ",https://github.com/uairhahs/chasm\n",
+);
+
+// SAFETY: `.sbat` is a section of its own that nothing else names; the
+// firmware maps it as read-only data and only shim reads it.
+#[allow(unsafe_code)]
+#[used]
+#[unsafe(link_section = ".sbat")]
+static SBAT: [u8; SBAT_CSV.len()] = *SBAT_CSV.as_bytes().first_chunk().unwrap();
+
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().unwrap();

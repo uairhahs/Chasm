@@ -880,6 +880,88 @@ pub fn vendor_key() -> (PathBuf, PathBuf) {
     key_pair("vendor", "chasm VM vendor key")
 }
 
+/// A key that only shim trusts (built into it as its vendor certificate),
+/// standing in for a Machine Owner Key: `(key, cert)`. It is kept between
+/// runs in `target/vm/mok` so the shim built with it stays in the Nix
+/// store. Throwaway; never use it outside the VM.
+///
+/// # Panics
+/// If openssl fails.
+#[must_use]
+pub fn mok_key() -> (PathBuf, PathBuf) {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = workspace().join("target/vm/mok");
+    let (key, cert, der) = (
+        dir.join("mok.key"),
+        dir.join("mok.crt"),
+        dir.join("mok.der"),
+    );
+    if !der.exists() {
+        std::fs::create_dir_all(&dir).unwrap();
+        run(Command::new("openssl")
+            .args([
+                "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
+            ])
+            .args(["-subj", "/CN=chasm VM MOK/"])
+            .arg("-keyout")
+            .arg(&key)
+            .arg("-out")
+            .arg(&cert));
+        run(Command::new("openssl")
+            .args(["x509", "-outform", "DER", "-in"])
+            .arg(&cert)
+            .arg("-out")
+            .arg(&der));
+    }
+    (key, cert)
+}
+
+/// `file` signed with [`mok_key`], as `mok-<name>`.
+///
+/// # Panics
+/// If sbsign fails.
+#[must_use]
+pub fn signed_by_mok(file: &Path) -> PathBuf {
+    sign_with(file, &mok_key(), "mok-")
+}
+
+/// shim (`vm/shim.nix`) with [`mok_key`] as its vendor certificate,
+/// signed with the test key the firmware trusts.
+///
+/// # Panics
+/// If `nix-build` or sbsign fails.
+#[must_use]
+pub fn shim() -> PathBuf {
+    static SHIM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SHIM.get_or_init(|| {
+        let (_, cert) = mok_key();
+        let der = cert.with_extension("der");
+        let out = Command::new("nix-build")
+            .arg(workspace().join("vm/shim.nix"))
+            .args([
+                "-I",
+                "nixpkgs=flake:nixpkgs",
+                "--no-out-link",
+                "--arg",
+                "vendorCert",
+            ])
+            .arg(&der)
+            .output()
+            .expect("nix-build (shim is built with Nix)");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let dir = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim()).join("share/shim");
+        signed(&dir.join("shimx64.efi"))
+    })
+    .clone()
+}
+
 fn key_pair(name: &str, common_name: &str) -> (PathBuf, PathBuf) {
     static MADE: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut made = MADE

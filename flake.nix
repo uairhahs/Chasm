@@ -26,6 +26,7 @@
       packages.${system} = rec {
         chasm = pkgs.callPackage ./nix/package.nix { };
         bios = import ./nix/bios.nix { inherit pkgs; };
+        shim-fedora = import ./nix/shim-fedora.nix { inherit pkgs; };
         default = chasm;
       };
 
@@ -38,6 +39,7 @@
         nixos = pkgs.testers.runNixOSTest (import ./nix/test.nix self);
         nixos-bios = pkgs.testers.runNixOSTest (import ./nix/test-bios.nix self);
         nixos-assessment = pkgs.testers.runNixOSTest (import ./nix/test-assessment.nix self);
+        nixos-secure-boot = pkgs.testers.runNixOSTest (import ./nix/test-secure-boot.nix self);
       };
 
       formatter.${system} = pkgs.nixfmt-tree;

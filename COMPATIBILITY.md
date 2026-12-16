@@ -349,7 +349,14 @@ generation bootable and `nixos-rebuild`, `bootctl` and
       config (and a theme) and writes an entry per generation and
       specialisation, kernels and initrds in `EFI/nixos`, removing what
       old generations left; registers a "Chasm" firmware entry
-- [ ] Signing Chasm (and the kernels) for Secure Boot from the module
+- [x] Secure Boot from the module, through shim (`secureBoot.enable`):
+      Fedora's Microsoft-signed shim and MokManager, Chasm as shim's
+      `grubx64.efi`, Chasm and the kernels signed with a MOK the module
+      makes in `/var/lib/chasm/mok`; signed again only when the source or
+      key changed, or the signature no longer checks. Chasm has an SBAT
+      section, and shim 16 checks what Chasm loads (it replaces the
+      firmware's LoadImage); shims before 16 aren't supported
+      (`vm/tests/shim.rs`, `nix/test-secure-boot.nix`)
 - [x] VM test (`nix flake check`): a NixOS system built with the module
       boots through Chasm, which starts the newest generation; `bootctl`
       reports Chasm, its entries and the current one; `bootctl
