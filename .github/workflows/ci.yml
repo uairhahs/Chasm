@@ -34,6 +34,7 @@ jobs:
       # The VM harness builds the EFI binaries itself and gets the USB mouse
       # driver, swtpm, the BIOS boot code and stock RefindPlus from Nix. It
       # writes firmware variables with virt-firmware (through uvx) and signs
-      # test binaries with sbsign for the Secure Boot tests.
-      - run: nix shell nixpkgs#qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool -c cargo test -p chasm-vm --no-fail-fast
+      # test binaries with sbsign for the Secure Boot tests. QEMU is the
+      # flake's pinned vm-qemu (see flake.nix).
+      - run: nix shell .#vm-qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool -c cargo test -p chasm-vm --no-fail-fast
       - run: nix flake check -L

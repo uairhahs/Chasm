@@ -3,6 +3,10 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # QEMU for the VM tests (vm/). QEMU 11.1 with swtpm, under load, now
+    # and then never hands the guest a TPM answer swtpm sent, and the
+    # measured-boot test stalls; 9.2 doesn't.
+    nixpkgs-qemu.url = "github:NixOS/nixpkgs/nixos-25.05";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -13,6 +17,7 @@
     {
       self,
       nixpkgs,
+      nixpkgs-qemu,
       rust-overlay,
     }:
     let
@@ -27,6 +32,7 @@
         chasm = pkgs.callPackage ./nix/package.nix { };
         bios = import ./nix/bios.nix { inherit pkgs; };
         shim-fedora = import ./nix/shim-fedora.nix { inherit pkgs; };
+        vm-qemu = nixpkgs-qemu.legacyPackages.${system}.qemu;
         default = chasm;
       };
 

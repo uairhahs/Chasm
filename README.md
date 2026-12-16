@@ -122,7 +122,14 @@ cargo build --release --target x86_64-unknown-uefi -p chasm
 `uv` (the firmware-variable tests run virt-firmware through `uvx`), `sbsign` and `openssl` (the
 Secure Boot tests), and `nix-build`, which builds EDK2's USB mouse driver (OVMF doesn't ship one), a software TPM and the
 BIOS boot code, and fetches the pinned RefindPlus release the differential tests compare Chasm
-with. `nix flake check` adds the NixOS VM tests.
+with. CI runs them with the flake's pinned QEMU (`vm-qemu`, 9.2; 11.1 stalls the measured-boot
+test under load):
+
+```sh
+nix shell .#vm-qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool -c cargo test -p chasm-vm
+```
+
+`nix flake check` adds the NixOS VM tests.
 
 Lints: `cargo clippy` (pedantic, `-D warnings`) with `--all-targets` for the host crates, and with
 `--target x86_64-unknown-uefi` for `chasm` and `chasm-payload`.
