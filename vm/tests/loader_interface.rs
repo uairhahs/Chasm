@@ -120,3 +120,35 @@ fn loader_conf_names_the_default_and_its_timeout() {
         vm.serial()
     );
 }
+
+#[test]
+fn boot_loader_times_are_reported_for_systemd_analyze() {
+    let scratch = Scratch::new("bli-times");
+    preset_guid_vars(
+        &scratch,
+        false,
+        &[(
+            LOADER,
+            "LoaderEntryOneShot",
+            utf16("nixos-generation-10.conf"),
+        )],
+    );
+    let vm = Vm::boot(&scratch, &nixos_esp(), options());
+    let usec = |name: &str| -> u64 {
+        let prefix = format!("chasm-payload {name}: ");
+        let line = vm
+            .wait_for(&prefix, Duration::from_secs(12))
+            .unwrap_or_else(|| panic!("no {name}:\n{}", vm.serial()));
+        let value = line.trim().strip_prefix(&prefix).unwrap_or_default();
+        value
+            .parse()
+            .unwrap_or_else(|_| panic!("{name} is not a number: {value:?}"))
+    };
+    let init = usec("LoaderTimeInitUSec");
+    let exec = usec("LoaderTimeExecUSec");
+    // Microseconds since reset: the firmware took some time before Chasm,
+    // and Chasm some before the loader, but not minutes.
+    assert!(init > 0, "init {init}");
+    assert!(exec > init, "init {init}, exec {exec}");
+    assert!(exec < 120_000_000, "exec {exec}");
+}

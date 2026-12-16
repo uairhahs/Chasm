@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod boot_count;
+mod clock;
 mod disks;
 mod firmware_boot;
 mod loader_interface;
@@ -32,6 +33,7 @@ use chasm_core::menu::{
 use chasm_core::render::{self, Image, Scene};
 use chasm_core::tools::{self, Action};
 use chasm_core::volumes;
+use clock::ticks;
 use uefi::boot::ScopedProtocol;
 use uefi::boot::{self, LoadImageSource};
 use uefi::fs::FileSystem;
@@ -75,7 +77,11 @@ static SBAT: [u8; SBAT_CSV.len()] = *SBAT_CSV.as_bytes().first_chunk().unwrap();
 
 #[entry]
 fn main() -> Status {
+    // Read first: the time the firmware took to get here.
+    let entered = ticks();
     uefi::helpers::init().unwrap();
+    clock::calibrate();
+    loader_interface::time("LoaderTimeInitUSec", entered);
     match run() {
         Ok(()) => Status::SUCCESS,
         Err(e) => {
@@ -585,24 +591,8 @@ fn diagnostics(
     out
 }
 
-/// The CPU's timestamp counter, where there is one (`None` elsewhere).
-#[cfg_attr(target_arch = "x86_64", allow(clippy::unnecessary_wraps))]
-#[allow(unsafe_code)]
-fn ticks() -> Option<u64> {
-    #[cfg(target_arch = "x86_64")]
-    {
-        // SAFETY: RDTSC only reads the counter, which every x86-64 CPU has.
-        Some(unsafe { core::arch::x86_64::_rdtsc() })
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        None
-    }
-}
-
 /// The slowest steps of the menu loop this run, for `chasm.log`: how long
-/// a repaint and an input poll took, timed with [`ticks`] calibrated
-/// against the firmware's stall.
+/// a repaint and an input poll took, timed with [`ticks`].
 #[derive(Default)]
 struct Timing {
     ticks_per_us: u64,
@@ -614,14 +604,11 @@ struct Timing {
 }
 
 impl Timing {
-    /// Calibrate (a 2 ms stall) and start; all zero without a counter.
+    /// Start, with the rate measured at start-up; all zero without a
+    /// counter.
     fn start() -> Self {
-        let calibrated = ticks().and_then(|before| {
-            boot::stall(Duration::from_millis(2));
-            Some(ticks()?.saturating_sub(before) / 2000)
-        });
         Self {
-            ticks_per_us: calibrated.unwrap_or(0),
+            ticks_per_us: clock::ticks_per_us(),
             began: ticks().unwrap_or(0),
             ..Self::default()
         }
@@ -1539,6 +1526,7 @@ fn start_with(image: uefi::Handle, options: Option<&str>) -> Result<(), String> 
         // returns (it took over the machine) never sees it freed.
         unsafe { loaded.set_load_options(bytes.as_ptr(), size) };
     }
+    loader_interface::time("LoaderTimeExecUSec", ticks());
     boot::start_image(image).map_err(|e| e.to_string())
 }
 

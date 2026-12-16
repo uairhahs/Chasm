@@ -55,6 +55,11 @@ self:
         assert "nixos-generation-1-specialisation-other.conf" in entries, entries
         machine.succeed("bootctl status 2>&1 | grep -q 'nixos-generation-1.conf'")
 
+    with subtest("systemd-analyze shows the firmware's and Chasm's time"):
+        analyze = machine.succeed("systemd-analyze time 2>&1")
+        assert "(firmware)" in analyze, analyze
+        assert "(loader)" in analyze, analyze
+
     with subtest("the running OS can't create a volatile EFI variable"):
         # Attributes 0x6: boot-service and runtime access, not non-volatile.
         # Snapshot boots rely on this (SNAPSHOTS.md).

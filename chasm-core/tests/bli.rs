@@ -101,6 +101,15 @@ fn entries_value_is_utf16_with_a_nul_after_each_id() {
 }
 
 #[test]
+fn a_time_is_microseconds_since_reset_in_decimal_utf16() {
+    // 3 GHz counter: 3000 ticks a microsecond.
+    let raw = bli::time_usec(4_500_000_000, 3000).unwrap();
+    assert_eq!(bli::decode(&raw).as_deref(), Some("1500000"));
+    // No calibrated counter: nothing to report, as systemd-boot does.
+    assert_eq!(bli::time_usec(4_500_000_000, 0), None);
+}
+
+#[test]
 fn string_values_decode_from_utf16_with_or_without_a_nul() {
     let raw: Vec<u8> = "auto-windows\0"
         .encode_utf16()
