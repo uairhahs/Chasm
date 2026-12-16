@@ -1,49 +1,78 @@
-//! Seam: screenshots. What is on screen in, a BMP file (as RefindPlus
+//! Seam: screenshots. What is on screen in, a PNG file (as RefindPlus
 //! writes with F10) and a free file name out.
 
 use chasm_core::render::Image;
-use chasm_core::screenshot::{encode_bmp, next_name};
+use chasm_core::screenshot::{encode_png, next_name};
 
-fn u32_at(b: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
+fn u32_be(b: &[u8], i: usize) -> u32 {
+    u32::from_be_bytes(b[i..i + 4].try_into().unwrap())
 }
 
-#[test]
-fn encodes_a_bottom_up_24_bit_bmp_with_padded_rows() {
-    // 2x2: top row red, blue; bottom row green, white. Rows of 2 px are
-    // 6 bytes, padded to 8; the bottom row is stored first, as BGR.
+/// 2x2: top row red, blue; bottom row green, white.
+fn four_colours() -> Image {
     let mut image = Image::solid(2, 2, [255, 0, 0, 255]);
     image.set_pixel(1, 0, [0, 0, 255, 255]);
     image.set_pixel(0, 1, [0, 255, 0, 255]);
     image.set_pixel(1, 1, [255, 255, 255, 255]);
-    let bmp = encode_bmp(&image);
-    assert_eq!(&bmp[0..2], b"BM");
-    assert_eq!(u32_at(&bmp, 2), 54 + 16, "file size");
-    assert_eq!(u32_at(&bmp, 10), 54, "pixel data offset");
-    assert_eq!(u32_at(&bmp, 14), 40, "info header size");
+    image
+}
+
+#[test]
+fn encodes_an_8_bit_rgb_png() {
+    let png = encode_png(&four_colours());
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[12..16], b"IHDR");
     assert_eq!(
-        (u32_at(&bmp, 18), u32_at(&bmp, 22)),
+        (u32_be(&png, 16), u32_be(&png, 20)),
         (2, 2),
         "width, height"
     );
-    assert_eq!(u16::from_le_bytes([bmp[28], bmp[29]]), 24, "bits per pixel");
-    assert_eq!(
-        &bmp[54..],
-        &[
-            0, 255, 0, 255, 255, 255, 0, 0, // bottom row: green, white, padding
-            0, 0, 255, 255, 0, 0, 0, 0, // top row: red, blue, padding
-        ]
-    );
+    assert_eq!(&png[24..29], &[8, 2, 0, 0, 0], "8-bit RGB, not interlaced");
+    assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+}
+
+#[test]
+fn the_png_decodes_to_the_same_pixels() {
+    let image = four_colours();
+    assert_eq!(Image::decode_png(&encode_png(&image)), Some(image));
+}
+
+#[test]
+fn a_screen_compresses_well() {
+    // A menu-like screen: flat background, a few solid tiles, some noise
+    // in one row. Far smaller than the 3 bytes a pixel a BMP takes.
+    let (w, h) = (640, 400);
+    let mut image = Image::solid(w, h, [30, 30, 40, 255]);
+    for x in 100..300 {
+        for y in 100..250 {
+            image.set_pixel(x, y, [200, x.to_le_bytes()[0], 0, 255]);
+        }
+    }
+    for x in 0..w {
+        image.set_pixel(
+            x,
+            300,
+            [
+                (x * 37 % 251).to_le_bytes()[0],
+                (x * 11 % 241).to_le_bytes()[0],
+                9,
+                255,
+            ],
+        );
+    }
+    let png = encode_png(&image);
+    assert!(png.len() < (w * h * 3 / 50) as usize, "{} bytes", png.len());
+    assert_eq!(Image::decode_png(&png), Some(image));
 }
 
 #[test]
 fn names_count_up_from_one_skipping_taken_ones() {
-    let taken = ["screenshot_001.bmp", "screenshot_002.bmp"];
+    let taken = ["screenshot_001.png", "screenshot_002.png"];
     assert_eq!(
         next_name(|n| taken.contains(&n)).as_deref(),
-        Some("screenshot_003.bmp")
+        Some("screenshot_003.png")
     );
-    assert_eq!(next_name(|_| false).as_deref(), Some("screenshot_001.bmp"));
+    assert_eq!(next_name(|_| false).as_deref(), Some("screenshot_001.png"));
     assert_eq!(next_name(|_| true), None);
 }
 

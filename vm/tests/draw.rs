@@ -214,7 +214,7 @@ fn a_failed_start_returns_to_the_whole_menu() {
 }
 
 #[test]
-fn f10_saves_what_is_on_screen_as_a_bmp() {
+fn f10_saves_what_is_on_screen_as_a_png() {
     let scratch = Scratch::new("draw-screenshot");
     let config = CONFIG.replace("timeout 0", "timeout 30");
     let payload = efi("chasm-payload");
@@ -263,19 +263,16 @@ fn f10_saves_what_is_on_screen_as_a_bmp() {
             .is_some()
     );
     vm.wait_exit(Duration::from_secs(10));
-    let bmp = chasm_vm::read_from_image(
+    let png = chasm_vm::read_from_image(
         &scratch.path().join("esp.img"),
-        "EFI/BOOT/screenshot_001.bmp",
+        "EFI/BOOT/screenshot_001.png",
     )
     .expect("screenshot on the ESP");
-    let u32_at = |i: usize| u32::from_le_bytes(bmp[i..i + 4].try_into().unwrap());
-    let (w, h) = (u32_at(18), u32_at(22));
-    assert_eq!((w, h), (shot.width, shot.height));
-    // Bottom-up rows of BGR, each padded to 4 bytes.
-    let row = (w * 3).div_ceil(4) * 4;
+    let saved = chasm_core::render::Image::decode_png(&png).expect("a valid PNG");
+    assert_eq!((saved.width(), saved.height()), (shot.width, shot.height));
     let at = |x: u32, y: u32| {
-        let i = 54 + ((h - 1 - y) * row + x * 3) as usize;
-        [bmp[i + 2], bmp[i + 1], bmp[i]]
+        let [r, g, b, _] = saved.pixel(x, y);
+        [r, g, b]
     };
     let ((ax, ay), (bx, by)) = icon_centres(&shot);
     assert_eq!(at(2, 2), BG, "background");

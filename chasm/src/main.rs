@@ -660,7 +660,7 @@ impl Timing {
 }
 
 /// Save what is on screen (read back from the firmware, so it shows
-/// anything else drawn there too) as the next free `screenshot_NNN.bmp`
+/// anything else drawn there too) as the next free `screenshot_NNN.png`
 /// next to chasm.
 fn screenshot(fs: &mut FileSystem, dir: &str, display: &mut screen::Screen) -> String {
     let Some(image) = display.capture() else {
@@ -672,7 +672,7 @@ fn screenshot(fs: &mut FileSystem, dir: &str, display: &mut screen::Screen) -> S
     let saved = CString16::try_from(join(dir, &name).as_str())
         .map_err(|_| String::from("bad path"))
         .and_then(|path| {
-            fs.write(path.as_ref(), chasm_core::screenshot::encode_bmp(&image))
+            fs.write(path.as_ref(), chasm_core::screenshot::encode_png(&image))
                 .map_err(|e| e.to_string())
         });
     match saved {
