@@ -207,16 +207,20 @@ fn show_menu(
     loop {
         if redraw && let Some(display) = display.as_mut() {
             let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
+            let began = ticks();
             painter.paint(display, &menu, cursor, (false, keys.notice_shown), &look);
+            keys.timing.painted(began);
             if let Some(rows) = look.submenu_rows(&menu, size) {
                 menu.set_submenu_rows(rows);
             }
             redraw = false;
         }
         let mut events = Vec::new();
+        let began = ticks();
         read_keys(fs, dir, display.as_mut(), &mut keys, &mut events);
         mice.poll(&mut events);
         touch.poll(&mut events);
+        keys.timing.polled(began);
         boot::stall(POLL);
         match keys.poll(&mut menu, &events) {
             Outcome::Start(item) => {
@@ -545,6 +549,9 @@ fn diagnostics(
             .as_deref()
             .unwrap_or("countdown not stopped by input")
     );
+    if let Some(line) = keys.timing.line(keys.polls) {
+        let _ = writeln!(out, "{line}");
+    }
     for note in &keys.notes {
         let _ = writeln!(out, "note: {note}");
     }
@@ -552,6 +559,80 @@ fn diagnostics(
         let _ = writeln!(out, "screenshot: {outcome}");
     }
     out
+}
+
+/// The CPU's timestamp counter, where there is one (`None` elsewhere).
+#[cfg_attr(target_arch = "x86_64", allow(clippy::unnecessary_wraps))]
+#[allow(unsafe_code)]
+fn ticks() -> Option<u64> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: RDTSC only reads the counter, which every x86-64 CPU has.
+        Some(unsafe { core::arch::x86_64::_rdtsc() })
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        None
+    }
+}
+
+/// The slowest steps of the menu loop this run, for `chasm.log`: how long
+/// a repaint and an input poll took, timed with [`ticks`] calibrated
+/// against the firmware's stall.
+#[derive(Default)]
+struct Timing {
+    ticks_per_us: u64,
+    /// When the menu loop started.
+    began: u64,
+    paints: u32,
+    slowest_paint_us: u64,
+    slowest_poll_us: u64,
+}
+
+impl Timing {
+    /// Calibrate (a 2 ms stall) and start; all zero without a counter.
+    fn start() -> Self {
+        let calibrated = ticks().and_then(|before| {
+            boot::stall(Duration::from_millis(2));
+            Some(ticks()?.saturating_sub(before) / 2000)
+        });
+        Self {
+            ticks_per_us: calibrated.unwrap_or(0),
+            began: ticks().unwrap_or(0),
+            ..Self::default()
+        }
+    }
+
+    fn us_since(&self, began: Option<u64>) -> Option<u64> {
+        let (now, began) = (ticks()?, began?);
+        (self.ticks_per_us > 0).then(|| now.saturating_sub(began) / self.ticks_per_us)
+    }
+
+    fn painted(&mut self, began: Option<u64>) {
+        self.paints += 1;
+        if let Some(us) = self.us_since(began) {
+            self.slowest_paint_us = self.slowest_paint_us.max(us);
+        }
+    }
+
+    fn polled(&mut self, began: Option<u64>) {
+        if let Some(us) = self.us_since(began) {
+            self.slowest_poll_us = self.slowest_poll_us.max(us);
+        }
+    }
+
+    /// The line for `chasm.log`, after `passes` passes of the loop.
+    fn line(&self, passes: u64) -> Option<String> {
+        let total = self.us_since(Some(self.began))?;
+        let ms = |us: u64| format!("{}.{} ms", us / 1000, us % 1000 / 100);
+        Some(format!(
+            "timing: slowest repaint {} (of {}), slowest input poll {}, a pass averages {} ({POLL_MS} ms wait)",
+            ms(self.slowest_paint_us),
+            self.paints,
+            ms(self.slowest_poll_us),
+            ms(total / passes.max(1)),
+        ))
+    }
 }
 
 /// Save what is on screen (read back from the firmware, so it shows
@@ -591,13 +672,18 @@ struct KeyLog {
     notice_shown: bool,
     /// Messages that would otherwise be console text over chasm's screen.
     notes: Vec<String>,
+    /// How long the menu loop's steps took.
+    timing: Timing,
 }
 
 impl KeyLog {
     /// A log that starts with the config's ignored lines and `notes` from
     /// start-up.
     fn new(config: &Config, mut notes: Vec<String>) -> Self {
-        let mut log = Self::default();
+        let mut log = Self {
+            timing: Timing::start(),
+            ..Self::default()
+        };
         log.notes.extend(config.ignored_lines());
         log.notes.append(&mut notes);
         log

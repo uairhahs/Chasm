@@ -109,3 +109,23 @@ fn shutdown_after_timeout_powers_off_when_the_countdown_ends() {
     );
     assert!(!vm.serial().contains(STARTED), "{}", vm.serial());
 }
+
+/// chasm.log times the menu loop, to tell a slow repaint from slow input
+/// when a machine feels sluggish.
+#[test]
+fn a_countdown_boot_logs_how_long_the_menu_loop_took() {
+    let scratch = Scratch::new("loop-timing");
+    let mut vm = Vm::boot(&scratch, &esp(&config("timeout 1")), Options::default());
+    let line = vm.wait_for(STARTED, Duration::from_secs(60));
+    vm.wait_exit(Duration::from_secs(10));
+    assert!(line.is_some(), "the default didn't start:\n{}", vm.serial());
+    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    let timing = log
+        .lines()
+        .find(|l| l.starts_with("timing: slowest repaint "))
+        .unwrap_or_else(|| panic!("no timing line:\n{log}"));
+    assert!(timing.contains("slowest input poll "), "{timing}");
+    assert!(timing.contains("(10 ms wait)"), "{timing}");
+    assert!(!timing.contains("(of 0)"), "the menu was painted: {timing}");
+}
