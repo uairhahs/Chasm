@@ -95,6 +95,28 @@ the code under test.
 - [ ] Real-hardware trial on the laptop
 - Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
+## Firmware reports
+
+Real machines where Chasm misbehaves and a VM cannot show why. Each stays
+open until it is understood.
+
+- **Powers off right after the firmware starts it (2026-12-19).** On one
+  desktop with a 2019 AMI firmware, picking Chasm in the firmware's boot
+  menu turns the machine off; it has never reached the menu there. Other
+  PCs of the same vendor with newer firmware boot it normally. The
+  power-off is the `uefi` crate's panic handler (`[PANIC]` on the console
+  for 10 s, then `ResetSystem` shutdown): Chasm's own error path would
+  stall and return to the firmware instead. No `chasm.log` is written, so
+  the panic comes before the first log write. A byte copy of that
+  machine's ESP, with the same partition GUID, reaches the menu under
+  QEMU + OVMF at 2560x1600, 3840x2160 and 4096x2160, so the trigger is
+  the firmware, not the ESP or `config.conf`. Open:
+  - [ ] Read the panic location from the screen during the 10 s.
+  - [ ] Make a panic leave a trace that outlives the screen, for example
+        the message in a volatile EFI variable or a file next to
+        `chasm.log`, so the next report doesn't depend on someone reading
+        the console in time.
+
 ## RefindPlus behaviour found while porting
 
 Each is either fixed in the Rust version or noted as a deliberate difference.
