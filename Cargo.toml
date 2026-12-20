@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["chasm-core", "chasm", "chasm-snapshots", "payload", "vm"]
+members = [
+  "chasm-core",
+  "chasm",
+  "chasm-snapshots",
+  "payload",
+  "vm",
+  "vm/broken-console",
+]
 # chasm and payload only build for x86_64-unknown-uefi; the vm tests build them.
 default-members = ["chasm-core", "chasm-snapshots", "vm"]
 

@@ -19,6 +19,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --release --target x86_64-unknown-uefi -p chasm -- -D warnings
       - run: cargo clippy --release --target x86_64-unknown-uefi -p chasm-payload -- -D warnings
+      - run: cargo clippy --release --target x86_64-unknown-uefi -p chasm-broken-console -- -D warnings
       - run: cargo test -p chasm-core -p chasm-snapshots
       - run: cargo build --release --target x86_64-unknown-uefi -p chasm
 

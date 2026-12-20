@@ -95,6 +95,34 @@ the code under test.
 - [ ] Real-hardware trial on the laptop
 - Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
+## Firmware reports
+
+Real machines where Chasm misbehaves and a VM cannot show why. Each stays
+open until it is understood.
+
+- **Powers off right after the firmware starts it (2026-12-19, solved
+  2026-12-20).** On one desktop with a 2019 AMI firmware (UHD 630, a 4K
+  screen on DisplayPort), picking Chasm in the firmware's boot menu turned
+  the machine off; it had never reached the menu there. A byte copy of
+  that machine's ESP reached the menu under QEMU + OVMF, so the trigger was
+  the firmware. The power-off was the `uefi` crate's panic handler, and its
+  `[PANIC]` text never showed, for the same reason as the panic:
+  - [x] Make a panic leave a trace that outlives the screen: Chasm's own
+        panic handler saves the message, with the start-up stage, in the
+        non-volatile `ChasmPanic` variable; the next start writes it to
+        `chasm.log` as `note: last start panicked: ...` and removes it
+        (`vm/tests/panic.rs`).
+  - [x] Read the panic: `stage menu: panicked at uefi-0.42.0/src/helpers/println.rs:11:36:
+        Failed to write to stdout: Error`. Once Chasm has the screen, that
+        firmware's console reports every write as failed, and
+        `uefi::println!` panics on a failed write. Chasm's own `println!`
+        (`chasm/src/console.rs`) ignores console errors; a test driver that
+        makes every console write fail (`vm/broken-console`) reproduces the
+        panic in the VM.
+  - [x] Confirmed on the machine (2026-12-20): the menu appears, the
+        default entry starts on its own, and the previous panic is in
+        `chasm.log`.
+
 ## RefindPlus behaviour found while porting
 
 Each is either fixed in the Rust version or noted as a deliberate difference.

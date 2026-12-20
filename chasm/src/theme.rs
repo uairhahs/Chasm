@@ -31,6 +31,7 @@ pub fn load(
     screen: (u32, u32),
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 ) -> Assets {
+    crate::panic::stage("theme");
     let mut png = |path: &str| read(path).and_then(|bytes| Image::decode_png(&bytes));
     let icon_path = |name: &str| {
         config
