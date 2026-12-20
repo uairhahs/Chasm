@@ -196,7 +196,14 @@ naming the current generation as the default. Options:
 `configurationLimit`, `installAsRemovable`, `defaultSelection`, `theme`,
 `extraFiles` (files to copy to the ESP, such as a UEFI shell for
 `showtools shell` at `EFI/tools/shellx64.efi`), `extraConfig`,
-`bootCounting`, `secureBoot` and `bios` (all below).
+`keepFirst`, `bootCounting`, `secureBoot` and `bios` (all below).
+
+The first install puts Chasm's firmware entry at the front of BootOrder,
+but later installs leave the order alone. If the firmware or another boot
+loader's installer then moves a different entry ahead, the machine keeps
+booting that one. `keepFirst = true` moves Chasm back to the front on
+every switch. Leave it off on firmware that cannot start Chasm, or every
+boot will fail.
 
 **Machines with only a legacy BIOS** (a VPS, an old PC):
 `boot.loader.chasm.bios = { enable = true; device = "/dev/vda"; }` installs
