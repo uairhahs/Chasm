@@ -26,6 +26,7 @@ let
       ../payload
       ../vm/Cargo.toml
       ../vm/src
+      ../vm/broken-console # a workspace member, so cargo needs it
     ];
   };
 in
