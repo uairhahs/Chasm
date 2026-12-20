@@ -100,22 +100,28 @@ the code under test.
 Real machines where Chasm misbehaves and a VM cannot show why. Each stays
 open until it is understood.
 
-- **Powers off right after the firmware starts it (2026-12-19).** On one
-  desktop with a 2019 AMI firmware, picking Chasm in the firmware's boot
-  menu turns the machine off; it has never reached the menu there. Other
-  PCs of the same vendor with newer firmware boot it normally. The
-  power-off is the `uefi` crate's panic handler (`[PANIC]` on the console
-  for 10 s, then `ResetSystem` shutdown): Chasm's own error path would
-  stall and return to the firmware instead. No `chasm.log` is written, so
-  the panic comes before the first log write. A byte copy of that
-  machine's ESP, with the same partition GUID, reaches the menu under
-  QEMU + OVMF at 2560x1600, 3840x2160 and 4096x2160, so the trigger is
-  the firmware, not the ESP or `config.conf`. Open:
-  - [ ] Read the panic location from the screen during the 10 s.
-  - [ ] Make a panic leave a trace that outlives the screen, for example
-        the message in a volatile EFI variable or a file next to
-        `chasm.log`, so the next report doesn't depend on someone reading
-        the console in time.
+- **Powers off right after the firmware starts it (2026-12-19, solved
+  2026-12-20).** On one desktop with a 2019 AMI firmware (UHD 630, a 4K
+  screen on DisplayPort), picking Chasm in the firmware's boot menu turned
+  the machine off; it had never reached the menu there. A byte copy of
+  that machine's ESP reached the menu under QEMU + OVMF, so the trigger was
+  the firmware. The power-off was the `uefi` crate's panic handler, and its
+  `[PANIC]` text never showed, for the same reason as the panic:
+  - [x] Make a panic leave a trace that outlives the screen: Chasm's own
+        panic handler saves the message, with the start-up stage, in the
+        non-volatile `ChasmPanic` variable; the next start writes it to
+        `chasm.log` as `note: last start panicked: ...` and removes it
+        (`vm/tests/panic.rs`).
+  - [x] Read the panic: `stage menu: panicked at uefi-0.42.0/src/helpers/println.rs:11:36:
+        Failed to write to stdout: Error`. Once Chasm has the screen, that
+        firmware's console reports every write as failed, and
+        `uefi::println!` panics on a failed write. Chasm's own `println!`
+        (`chasm/src/console.rs`) ignores console errors; a test driver that
+        makes every console write fail (`vm/broken-console`) reproduces the
+        panic in the VM.
+  - [x] Confirmed on the machine (2026-12-20): the menu appears, the
+        default entry starts on its own, and the previous panic is in
+        `chasm.log`.
 
 ## RefindPlus behaviour found while porting
 
