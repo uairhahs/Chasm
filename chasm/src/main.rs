@@ -7,9 +7,11 @@ extern crate alloc;
 
 mod boot_count;
 mod clock;
+mod console;
 mod disks;
 mod firmware_boot;
 mod loader_interface;
+mod panic;
 mod pci;
 mod scanning;
 mod screen;
@@ -34,11 +36,11 @@ use chasm_core::render::{self, Image, Scene};
 use chasm_core::tools::{self, Action};
 use chasm_core::volumes;
 use clock::ticks;
+use console::println;
 use uefi::boot::ScopedProtocol;
 use uefi::boot::{self, LoadImageSource};
 use uefi::fs::FileSystem;
 use uefi::prelude::*;
-use uefi::println;
 use uefi::proto::console::pointer::{AbsolutePointer, Pointer};
 use uefi::proto::console::text::{Key as UefiKey, ScanCode};
 use uefi::proto::device_path::build::{self, DevicePathBuilder};
@@ -79,7 +81,9 @@ static SBAT: [u8; SBAT_CSV.len()] = *SBAT_CSV.as_bytes().first_chunk().unwrap();
 fn main() -> Status {
     // Read first: the time the firmware took to get here.
     let entered = ticks();
+    panic::stage("start");
     uefi::helpers::init().unwrap();
+    panic::test_trigger();
     clock::calibrate();
     loader_interface::time("LoaderTimeInitUSec", entered);
     match run() {
@@ -93,15 +97,19 @@ fn main() -> Status {
 }
 
 fn run() -> Result<(), String> {
+    panic::stage("files");
     let dir = own_dir().ok_or("cannot find Chasm's own directory")?;
     let image_fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?;
     let mut fs = FileSystem::new(image_fs);
     keep_previous_log(&mut fs, &dir);
     let mut config = load_config(&mut fs, &dir)?;
+    panic::stage("drivers");
     load_drivers(&mut fs, &join(&dir, "drivers_x64"));
+    panic::stage("scan");
     let mut scan_notes = Vec::new();
     config.entries = scanning::entries(&mut fs, &config, &dir, &mut scan_notes);
     let tools = find_tools(&mut fs, &config.showtools);
+    panic::stage("loader interface");
     // systemd's Boot Loader Interface: say what Chasm offers, then honour
     // what the OS asked for (bootctl, systemctl reboot --boot-loader-entry=).
     let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
@@ -144,6 +152,7 @@ fn run() -> Result<(), String> {
     }
     let mut startup_notes = startup_notes(&mut fs, &config, &vars);
     startup_notes.append(&mut scan_notes);
+    panic::stage("direct start");
 
     // A one-shot entry starts without the menu (a held key still shows it).
     if let Some(item) = requests.oneshot.as_deref().and_then(|o| bli::find(&ids, o)) {
@@ -747,6 +756,7 @@ fn write_log(fs: &mut FileSystem, dir: &str, text: &str) {
 /// start's boot entry, settings read but not acted on.
 fn startup_notes(fs: &mut FileSystem, config: &Config, vars: &str) -> Vec<String> {
     let mut notes = remove_created_entry(fs, vars);
+    notes.extend(panic::take_last());
     if config.sync_trust.verify {
         notes.push("sync_trust verify is not supported yet; rebooting without asking".into());
     }
@@ -997,6 +1007,7 @@ impl Painter {
 
 /// The pointer devices `config` asks for.
 fn open_pointers(config: &Config, screen: (i32, i32)) -> (Mice, Touch) {
+    panic::stage("pointers");
     if config.enable_mouse || config.enable_touch {
         connect_usb();
     }
@@ -1121,6 +1132,7 @@ fn previous_entry(fs: &mut FileSystem, config: &Config, vars: &str) -> Option<St
 }
 
 fn open_screen(config: &Config) -> Option<screen::Screen> {
+    panic::stage("screen");
     // The firmware's text console draws on the same screen; with its cursor
     // on, it can leave a block over the menu (seen on the laptop). RefindPlus
     // turns it off too (Main/screenmgt.c).
@@ -1132,6 +1144,7 @@ fn open_screen(config: &Config) -> Option<screen::Screen> {
 
 /// The serial line the VM tests wait for.
 fn announce(config: &Config, tools: usize, mice: &Mice, touch: &Touch, size: (u32, u32)) {
+    panic::stage("menu");
     println!(
         "chasm: menu ({} entries, {tools} tools, {} pointer devices, {} touch devices, screen {}x{})",
         config.entries.len(),
@@ -1422,6 +1435,7 @@ fn start(
     ready: &mut dyn FnMut(),
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
+    panic::stage("starting an entry");
     let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
     loader_interface::selected(&bli::ids(&config.entries, &shown), item);
     let subvol = match item {
