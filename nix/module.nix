@@ -26,7 +26,7 @@ let
     builtins.toJSON {
       efi = "${cfg.package}/share/chasm/chasm_x64.efi";
       inherit (efi) efiSysMountPoint canTouchEfiVariables;
-      inherit (cfg) installAsRemovable configurationLimit;
+      inherit (cfg) installAsRemovable configurationLimit keepFirst;
       theme = if cfg.theme == null then null else "${cfg.theme}";
       config = configText;
       defaultCurrent = cfg.defaultSelection == null;
@@ -101,6 +101,19 @@ in
       description = ''
         Also install Chasm as the removable-media fallback,
         EFI/BOOT/BOOTX64.EFI, which firmware starts without a boot entry.
+      '';
+    };
+
+    keepFirst = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Move Chasm's firmware boot entry back to the front of BootOrder on
+        every install. Without it the entry goes first only when it is
+        created, so if the firmware or another installer later puts a
+        different loader ahead, the machine keeps booting that one. Leave
+        it off on firmware that cannot start Chasm, where it would make
+        every boot fail. Needs boot.loader.efi.canTouchEfiVariables.
       '';
     };
 

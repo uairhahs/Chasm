@@ -209,19 +209,49 @@ def esp_device(esp: Path):
     return f"/dev/{disk}", number
 
 
-def register(esp: Path, label: str, loader: str) -> None:
-    """Add a firmware boot entry for Chasm unless one exists."""
+def entry_number(listing: str, label: str, loader: str):
+    """The number of the firmware boot entry named `label` that starts
+    `loader`, or None."""
+    for line in listing.splitlines():
+        m = re.match(r"Boot([0-9A-Fa-f]{4})\*?\s+([^\t]*)\t?", line)
+        if not m or m.group(2).strip() != label:
+            continue
+        if loader.lower() in line.lower().replace("/", "\\"):
+            return m.group(1).upper()
+    return None
+
+
+def register(esp: Path, label: str, loader: str, keep_first: bool) -> None:
+    """Add a firmware boot entry for Chasm unless one exists. efibootmgr
+    puts a new entry at the front of BootOrder; with `keep_first`, an
+    existing entry that something else has moved back (firmware after a
+    hardware change, another boot loader's installer) goes to the front
+    again."""
     listing = subprocess.run(
         ["efibootmgr", "--verbose"], check=True, capture_output=True, text=True
     ).stdout
-    for line in listing.splitlines():
-        if label in line and loader.lower() in line.lower().replace("/", "\\"):
-            return
-    disk, part = esp_device(esp)
+    number = entry_number(listing, label, loader)
+    if number is None:
+        disk, part = esp_device(esp)
+        subprocess.run(
+            ["efibootmgr", "--quiet", "--create", "--disk", disk, "--part", part,
+             "--loader", loader, "--label", label],
+            check=True,
+        )
+        return
+    if not keep_first:
+        return
+    m = re.search(r"^BootOrder: *(\S*)", listing, re.MULTILINE)
+    order = [n.upper() for n in m.group(1).split(",") if n] if m else []
+    if order[:1] == [number]:
+        return
+    rest = [n for n in order if n != number]
     subprocess.run(
-        ["efibootmgr", "--quiet", "--create", "--disk", disk, "--part", part,
-         "--loader", loader, "--label", label],
-        check=True,
+        ["efibootmgr", "--quiet", "--bootorder", ",".join([number] + rest)], check=True
+    )
+    print(
+        f"install-chasm: moved Boot{number} ({label}) to the front of BootOrder",
+        file=sys.stderr,
     )
 
 
@@ -436,7 +466,7 @@ def main() -> None:
         loaders = ["\\EFI\\chasm\\chasm_x64.efi", "\\EFI\\chasm\\shimx64.efi"]
         if secure:
             loaders.reverse()
-        register(esp, "Chasm", loaders[0])
+        register(esp, "Chasm", loaders[0], settings.get("keepFirst", False))
         unregister("Chasm", loaders[1])
 
     os.sync()
