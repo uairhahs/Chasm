@@ -645,6 +645,8 @@ struct Timing {
     began: u64,
     paints: u32,
     slowest_paint_us: u64,
+    /// Without the first, which draws everything.
+    slowest_change_us: u64,
     slowest_poll_us: u64,
 }
 
@@ -668,6 +670,9 @@ impl Timing {
         self.paints += 1;
         if let Some(us) = self.us_since(began) {
             self.slowest_paint_us = self.slowest_paint_us.max(us);
+            if self.paints > 1 {
+                self.slowest_change_us = self.slowest_change_us.max(us);
+            }
         }
     }
 
@@ -682,9 +687,10 @@ impl Timing {
         let total = self.us_since(Some(self.began))?;
         let ms = clock::ms;
         Some(format!(
-            "timing: slowest repaint {} (of {}), slowest input poll {}, a pass averages {} ({POLL_MS} ms wait)",
+            "timing: slowest repaint {} (of {}), after the first {}, slowest input poll {}, a pass averages {} ({POLL_MS} ms wait)",
             ms(self.slowest_paint_us),
             self.paints,
+            ms(self.slowest_change_us),
             ms(self.slowest_poll_us),
             ms(total / passes.max(1)),
         ))
@@ -1023,7 +1029,7 @@ impl Painter {
         };
         render::render_about(&mut self.frame, &look.assets.theme, &about);
         display.show_at(&self.frame, 0, 0);
-        display.mirror(&self.frame);
+        display.mirror(&self.frame, &[whole(&self.frame)]);
         self.drawn = None;
         self.shown_pointer = None;
     }
@@ -1038,8 +1044,7 @@ impl Painter {
         for step in (0..STEPS).rev() {
             display.show_faded(&self.frame, 0, 0, step * 256 / STEPS);
         }
-        self.frame.fade(0);
-        display.mirror(&self.frame);
+        display.blank_mirrors();
         self.drawn = None;
         self.shown_pointer = None;
     }
@@ -1077,12 +1082,7 @@ impl Painter {
         let key = (menu.selected(), menu.countdown(), starting, notice, sub);
         let theme = &assets.theme;
         let mut areas = match self.drawn {
-            None => vec![Rect {
-                x: 0,
-                y: 0,
-                w: i32::try_from(self.frame.width()).unwrap_or(0),
-                h: i32::try_from(self.frame.height()).unwrap_or(0),
-            }],
+            None => vec![whole(&self.frame)],
             Some(old) if old != key => render::changed_areas(
                 (self.frame.width(), self.frame.height()),
                 geometry,
@@ -1095,9 +1095,8 @@ impl Painter {
         for &area in &areas {
             render::render_area(&mut self.frame, geometry, theme, &scene(key), area);
         }
-        if !areas.is_empty() {
-            display.mirror(&self.frame);
-        }
+        // The copies show no pointer.
+        let changed = areas.clone();
         self.drawn = Some(key);
         if pointer != self.shown_pointer {
             let side = i32::try_from(geometry.pointer).unwrap_or(0);
@@ -1119,6 +1118,18 @@ impl Painter {
                 display.show_at(&image, x, y);
             }
         }
+        // After the screen itself, which must not wait for its copies.
+        display.mirror(&self.frame, &changed);
+    }
+}
+
+/// All of `frame`.
+fn whole(frame: &Image) -> Rect {
+    Rect {
+        x: 0,
+        y: 0,
+        w: i32::try_from(frame.width()).unwrap_or(0),
+        h: i32::try_from(frame.height()).unwrap_or(0),
     }
 }
 

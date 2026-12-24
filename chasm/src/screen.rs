@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use chasm_core::config::Resolution;
 use chasm_core::menu::Rect;
+use chasm_core::mirror::Fit;
 use chasm_core::render::Image;
 use chasm_core::screen::pick_mode;
 use uefi::Handle;
@@ -19,39 +20,44 @@ struct Mirror {
 }
 
 impl Mirror {
-    /// Show all of `frame`, as big as fits, in the middle.
-    fn show(&mut self, frame: &Image) -> uefi::Result {
+    /// Show `areas` of `frame`, at its own size or as big as fits, in the
+    /// middle.
+    fn show(&mut self, frame: &Image, areas: &[Rect]) -> uefi::Result {
         let (w, h) = self.gop.current_mode_info().resolution();
-        let (fw, fh) = (frame.width() as usize, frame.height() as usize);
-        if w == 0 || h == 0 || fw == 0 || fh == 0 {
-            return Err(uefi::Status::UNSUPPORTED.into());
-        }
-        let (dw, dh) = if w * fh <= h * fw {
-            (w, (w * fh / fw).max(1))
-        } else {
-            ((h * fw / fh).max(1), h)
-        };
+        let size = |n: usize| u32::try_from(n).unwrap_or(0);
+        let fit = Fit::new((frame.width(), frame.height()), (size(w), size(h)))
+            .ok_or(uefi::Status::UNSUPPORTED)?;
         if !self.cleared {
-            self.gop.blt(BltOp::VideoFill {
-                color: BltPixel::new(0, 0, 0),
-                dest: (0, 0),
-                dims: (w, h),
-            })?;
-            self.cleared = true;
+            self.blank()?;
         }
-        let size = |n: usize| u32::try_from(n).unwrap_or(1);
-        let pixels: Vec<BltPixel> = frame
-            .scaled(size(dw), size(dh))
-            .pixels()
-            .iter()
-            .map(|&[r, g, b, _]| BltPixel::new(r, g, b))
-            .collect();
-        self.gop.blt(BltOp::BufferToVideo {
-            buffer: &pixels,
-            src: BltRegion::Full,
-            dest: ((w - dw) / 2, (h - dh) / 2),
-            dims: (dw, dh),
-        })
+        for area in areas.iter().copied().flat_map(strips) {
+            let Some((x, y, part)) = fit.part(frame, area) else {
+                continue;
+            };
+            let pixels: Vec<BltPixel> = part
+                .pixels()
+                .iter()
+                .map(|&[r, g, b, _]| BltPixel::new(r, g, b))
+                .collect();
+            self.gop.blt(BltOp::BufferToVideo {
+                buffer: &pixels,
+                src: BltRegion::Full,
+                dest: (x as usize, y as usize),
+                dims: (part.width() as usize, part.height() as usize),
+            })?;
+        }
+        Ok(())
+    }
+
+    fn blank(&mut self) -> uefi::Result {
+        let dims = self.gop.current_mode_info().resolution();
+        self.gop.blt(BltOp::VideoFill {
+            color: BltPixel::new(0, 0, 0),
+            dest: (0, 0),
+            dims,
+        })?;
+        self.cleared = true;
+        Ok(())
     }
 }
 
@@ -136,10 +142,15 @@ impl Screen {
         })
     }
 
-    /// Copy the whole `frame` to the other screens; one that fails is left
-    /// alone from then on.
-    pub fn mirror(&mut self, frame: &Image) {
-        self.mirrors.retain_mut(|m| m.show(frame).is_ok());
+    /// Copy `areas` of `frame`, those that changed, to the other screens;
+    /// one that fails is left alone from then on.
+    pub fn mirror(&mut self, frame: &Image, areas: &[Rect]) {
+        self.mirrors.retain_mut(|m| m.show(frame, areas).is_ok());
+    }
+
+    /// Make the other screens black.
+    pub fn blank_mirrors(&mut self) {
+        self.mirrors.retain_mut(|m| m.blank().is_ok());
     }
 
     /// How many other screens show a copy.

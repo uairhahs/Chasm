@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use chasm_core::layout::layout;
-use chasm_vm::{Esp, Options, Scratch, Screen, Vm, efi, png_solid};
+use chasm_vm::{Esp, Options, Scratch, Screen, Vm, efi, png_solid, read_from_image};
 
 const BG: [u8; 3] = [21, 18, 23];
 const RED: [u8; 4] = [200, 0, 0, 255];
@@ -289,11 +289,38 @@ fn f10_saves_what_is_on_screen_as_a_png() {
 /// A laptop with a dock, or a machine with two graphics cards: someone may
 /// be looking at either screen.
 #[test]
-fn the_menu_is_on_both_screens() {
-    let scratch = Scratch::new("draw-two-screens");
+fn the_menu_is_on_a_smaller_second_screen() {
+    let (first, second) = two_screens("smaller", "");
+    assert!(second.width < first.width, "the copy was not shrunk");
+}
+
+/// The copy is then the first screen's picture, pixel for pixel.
+#[test]
+fn the_menu_is_on_a_bigger_second_screen() {
+    let (first, second) = two_screens("bigger", "resolution 1024 768\n");
+    assert!(second.width > first.width, "the copy has no room");
+    let left = (second.width - first.width) / 2;
+    let top = (second.height - first.height) / 2;
+    for y in 0..first.height {
+        for x in 0..first.width {
+            assert_eq!(
+                second.pixel(x + left, y + top),
+                first.pixel(x, y),
+                "at {x}, {y}"
+            );
+        }
+    }
+}
+
+/// Both screens after the selection moved from Bravo to Alpha.
+fn two_screens(name: &str, config: &str) -> (Screen, Screen) {
+    let scratch = Scratch::new(&format!("draw-two-screens-{name}"));
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{CONFIG}"))
+        .file(
+            "EFI/BOOT/config.conf",
+            format!("scanfor manual\n{config}{CONFIG}"),
+        )
         .copy("EFI/payload/a.efi", &efi("chasm-payload"));
     let options = Options {
         second_screen: true,
@@ -309,7 +336,7 @@ fn the_menu_is_on_both_screens() {
     std::thread::sleep(Duration::from_secs(2));
     let first = vm.screenshot(&scratch).expect("first screen");
     let second = vm.second_screenshot(&scratch).expect("second screen");
-    let shown = |s: &Screen| (s.width, s.height, s.pixel(2, 2) == BG);
+    let shown = |s: &Screen| (s.width, s.height, s.pixel(s.width / 2, s.height / 5) == BG);
     assert!(
         shown(&first).2 && shown(&second).2,
         "first {:?}, second {:?}\n{}",
@@ -317,4 +344,25 @@ fn the_menu_is_on_both_screens() {
         shown(&second),
         vm.serial()
     );
+    // A change shows on both, and the copy is the first screen's picture.
+    vm.key("left");
+    std::thread::sleep(Duration::from_secs(1));
+    let moved = vm.screenshot(&scratch).expect("first screen");
+    let copy = vm.second_screenshot(&scratch).expect("second screen");
+    let changed = (0..moved.height)
+        .flat_map(|y| (0..moved.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| moved.pixel(x, y) != first.pixel(x, y))
+        .count();
+    assert!(changed > 0, "the selection didn't move");
+    assert!(copy.pixel(2, 2) == BG || copy.width > moved.width);
+    let differs = |s: &Screen| {
+        (0..s.height).any(|y| (0..s.width).any(|x| s.pixel(x, y) != second.pixel(x, y)))
+    };
+    assert!(differs(&copy), "the copy didn't change");
+    vm.key("ret");
+    vm.wait_exit(Duration::from_secs(20));
+    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    eprintln!("{name}: {log}");
+    (moved, copy)
 }

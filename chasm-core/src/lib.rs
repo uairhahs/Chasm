@@ -12,6 +12,7 @@ pub mod config;
 pub mod layout;
 pub mod linux;
 pub mod menu;
+pub mod mirror;
 pub mod recovery;
 pub mod render;
 pub mod scan;

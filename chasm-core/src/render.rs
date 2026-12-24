@@ -25,16 +25,6 @@ impl Image {
         }
     }
 
-    /// Scale every colour by `level`/256 (0 is black, 256 unchanged).
-    pub fn fade(&mut self, level: u32) {
-        let level = level.min(256);
-        for p in &mut self.pixels {
-            for c in &mut p[..3] {
-                *c = u8::try_from(u32::from(*c) * level / 256).unwrap_or(u8::MAX);
-            }
-        }
-    }
-
     /// An image from row-by-row RGBA pixels; `None` unless there are
     /// exactly `width` x `height` of them.
     #[must_use]
@@ -115,7 +105,22 @@ impl Image {
         if (width, height) == (self.width, self.height) || self.width == 0 || self.height == 0 {
             return self.clone();
         }
-        let mut out = Self::solid(width, height, [0; 4]);
+        self.scaled_part((width, height), (0, 0), (width, height))
+    }
+
+    /// The `w` x `h` part at (`left`, `top`) of what [`Self::scaled`] makes
+    /// of this image at `width` x `height`.
+    #[must_use]
+    pub fn scaled_part(
+        &self,
+        (width, height): (u32, u32),
+        (left, top): (u32, u32),
+        (w, h): (u32, u32),
+    ) -> Self {
+        let mut out = Self::solid(w, h, [0; 4]);
+        if self.width == 0 || self.height == 0 {
+            return out;
+        }
         // Source coordinate of each destination pixel centre, in 1/256ths.
         let src = |d: u32, dn: u32, sn: u32| -> (u32, u32, u32) {
             let pos = ((2 * i64::from(d) + 1) * i64::from(sn) * 256 / (2 * i64::from(dn)) - 128)
@@ -124,10 +129,10 @@ impl Image {
             let i = pos / 256;
             (i, (i + 1).min(sn - 1), pos % 256)
         };
-        for y in 0..height {
-            let (y0, y1, fy) = src(y, height, self.height);
-            for x in 0..width {
-                let (x0, x1, fx) = src(x, width, self.width);
+        for y in 0..h {
+            let (y0, y1, fy) = src(top + y, height, self.height);
+            for x in 0..w {
+                let (x0, x1, fx) = src(left + x, width, self.width);
                 let mix = |a: [u8; 4], b: [u8; 4], f: u32| -> [u8; 4] {
                     core::array::from_fn(|c| {
                         let v = (u32::from(a[c]) * (256 - f) + u32::from(b[c]) * f) / 256;
@@ -140,6 +145,26 @@ impl Image {
             }
         }
         out
+    }
+
+    /// This image with every pixel `times` as wide and as high.
+    #[must_use]
+    pub fn repeated(self, times: u32) -> Self {
+        if times == 1 || self.width == 0 {
+            return self;
+        }
+        let n = times as usize;
+        let mut pixels = Vec::with_capacity(self.pixels.len() * n * n);
+        for row in self.pixels.chunks(self.width as usize) {
+            for _ in 0..n {
+                pixels.extend(row.iter().flat_map(|&p| core::iter::repeat_n(p, n)));
+            }
+        }
+        Self {
+            width: self.width * times,
+            height: self.height * times,
+            pixels,
+        }
     }
 
     /// A copy of the `w` x `h` area at (`x`, `y`), clipped to the image;
