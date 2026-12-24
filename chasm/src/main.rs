@@ -233,6 +233,17 @@ struct Paths<'a> {
     vars: &'a str,
 }
 
+/// Where everything goes on `screen`, with the rows moved as configured.
+fn place_rows(config: &Config, tools: usize, screen: (i32, i32)) -> Layout {
+    let height = u32::try_from(screen.1).unwrap_or(0);
+    let line = i32::try_from(builtin::font_height(height)).unwrap_or(0) + 4;
+    layout(screen, config.entries.len(), tools, config.mouse_size).moved(
+        screen.1,
+        line,
+        config.rows,
+    )
+}
+
 /// Show the menu until something starts.
 fn show_menu(
     fs: &mut Files,
@@ -250,7 +261,7 @@ fn show_menu(
         i32::try_from(size.0).unwrap_or(1024),
         i32::try_from(size.1).unwrap_or(768),
     );
-    let geometry = layout(screen, config.entries.len(), tools.len(), config.mouse_size);
+    let geometry = place_rows(config, tools.len(), screen);
     let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
     let assets = theme::load(config, &shown, &geometry, size, &mut |path| {
         recovery::theme().then(|| read_bytes(fs, &join(dir, path)))?

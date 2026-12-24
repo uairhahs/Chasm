@@ -211,3 +211,20 @@ fn make_default_is_a_tool_with_the_boot_order_icon() {
         chasm_core::tools::Action::MakeDefault
     );
 }
+
+#[test]
+fn row_offsets_are_read_under_both_of_their_names() {
+    let rows = |text: &str| {
+        let c = config::parse(text, &mut |_| None);
+        assert!(c.ignored.is_empty(), "{:?}", c.ignored);
+        (c.rows.icons_move, c.rows.icons_tune, c.rows.tools_tune)
+    };
+    assert_eq!(rows(""), (0, 0, 0));
+    assert_eq!(
+        rows("row_icons_move -1\nrow_icons_tune 5\nrow_tools_tune -40"),
+        (-1, 5, -40)
+    );
+    assert_eq!(rows("icon_row_move 1\nicon_row_tune -5"), (1, -5, 0));
+    // A slip keeps what was set before.
+    assert_eq!(rows("row_tools_tune -40\nrow_tools_tune low"), (0, 0, -40));
+}
