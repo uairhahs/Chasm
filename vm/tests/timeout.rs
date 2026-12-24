@@ -129,3 +129,36 @@ fn a_countdown_boot_logs_how_long_the_menu_loop_took() {
     assert!(timing.contains("(10 ms wait)"), "{timing}");
     assert!(!timing.contains("(of 0)"), "the menu was painted: {timing}");
 }
+
+/// `chasm.log` says where a start's time went, to compare machines and find
+/// what to make faster.
+#[test]
+fn the_log_says_how_long_each_stage_of_starting_took() {
+    let scratch = Scratch::new("stage-timing");
+    let esp = esp(&config("timeout 1")).copy(
+        "EFI/BOOT/drivers_x64/slow.efi",
+        &chasm_vm::efi("chasm-fast-watchdog"),
+    );
+    let mut vm = Vm::boot(&scratch, &esp, Options::default());
+    let line = vm.wait_for(STARTED, Duration::from_secs(60));
+    vm.wait_exit(Duration::from_secs(10));
+    assert!(line.is_some(), "the default didn't start:\n{}", vm.serial());
+    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    let line = log
+        .lines()
+        .find(|l| l.starts_with("startup: "))
+        .unwrap_or_else(|| panic!("no startup line:\n{log}"));
+    for part in [
+        "until the menu showed",
+        "disks ",
+        "drivers ",
+        "scan ",
+        "theme ",
+        "screen ",
+        "first frame ",
+    ] {
+        assert!(line.contains(part), "no {part:?}: {line}");
+    }
+    assert!(log.contains("driver slow.efi took "), "{log}");
+}

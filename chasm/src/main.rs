@@ -617,6 +617,9 @@ fn diagnostics(
             .as_deref()
             .unwrap_or("countdown not stopped by input")
     );
+    if let Some(line) = clock::startup() {
+        let _ = writeln!(out, "{line}");
+    }
     if let Some(line) = keys.timing.line(keys.polls) {
         let _ = writeln!(out, "{line}");
     }
@@ -673,7 +676,7 @@ impl Timing {
     /// The line for `chasm.log`, after `passes` passes of the loop.
     fn line(&self, passes: u64) -> Option<String> {
         let total = self.us_since(Some(self.began))?;
-        let ms = |us: u64| format!("{}.{} ms", us / 1000, us % 1000 / 100);
+        let ms = clock::ms;
         Some(format!(
             "timing: slowest repaint {} (of {}), slowest input poll {}, a pass averages {} ({POLL_MS} ms wait)",
             ms(self.slowest_paint_us),
@@ -965,6 +968,7 @@ impl Painter {
         let Some(shown) = display else {
             self.text.show(menu, look);
             recovery::finished();
+            clock::shown();
             return false;
         };
         let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
@@ -983,6 +987,7 @@ impl Painter {
             return true;
         }
         recovery::finished();
+        clock::shown();
         false
     }
 
@@ -1503,6 +1508,7 @@ fn load_drivers(fs: &mut Files, own_dir: &str, drivers: &Drivers, notes: &mut Ve
         panic::stage("drivers");
         recovery::reached(&recover::driver_stage(name));
         let file = format!("{dir}\\{name}");
+        let began = ticks();
         match load(fs, &file)
             .and_then(|image| boot::start_image(image).map_err(|e| format!("start {file}: {e}")))
         {
@@ -1510,6 +1516,9 @@ fn load_drivers(fs: &mut Files, own_dir: &str, drivers: &Drivers, notes: &mut Ve
             Err(e) => println!("chasm: {e}"),
         }
         connect_storage();
+        if let Some(us) = clock::us_since(began) {
+            notes.push(format!("driver {name} took {}", clock::ms(us)));
+        }
         bad.clear(&driver);
     }
     if bad.encode() != record {
