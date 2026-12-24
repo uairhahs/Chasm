@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/uairhahs/chasm/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/uairhahs/chasm/ci.yml?branch=dev&amp;label=CI%20(dev)&amp;style=flat-square"></a>
-  <a href="https://github.com/uairhahs/chasm/tags"><img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-A88BFA?style=flat-square"></a>
+  <a href="https://github.com/uairhahs/chasm/tags"><img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-A88BFA?style=flat-square"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 2024 edition" src="https://img.shields.io/badge/rust-2024%20edition-2A2433?style=flat-square&amp;logo=rust&amp;logoColor=white"></a>
   <a href="#layout"><img alt="chasm-core: unsafe forbidden" src="https://img.shields.io/badge/chasm--core-unsafe%20forbidden-2A2433?style=flat-square"></a>
   <a href="#nixos"><img alt="Secure Boot through shim" src="https://img.shields.io/badge/Secure%20Boot-shim%20%2B%20MOK-7C5CF0?style=flat-square"></a>
