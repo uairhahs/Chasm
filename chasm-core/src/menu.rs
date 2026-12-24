@@ -590,6 +590,16 @@ pub fn pick_default(
     selection: &[alloc::string::String],
     previous: Option<&str>,
 ) -> usize {
+    find_default(titles, selection, previous).unwrap_or(0)
+}
+
+/// The entry `default_selection` names, if it is in the menu.
+#[must_use]
+pub fn find_default(
+    titles: &[&str],
+    selection: &[alloc::string::String],
+    previous: Option<&str>,
+) -> Option<usize> {
     selection
         .iter()
         .filter_map(|want| match want.as_str() {
@@ -600,7 +610,6 @@ pub fn pick_default(
             let exact = titles.iter().position(|t| t.eq_ignore_ascii_case(want));
             exact.or_else(|| titles.iter().position(|t| contains_ignore_case(t, want)))
         })
-        .unwrap_or(0)
 }
 
 /// RefindPlus stores the menu title, e.g. `Load Manual Stanza: CachyOS`.

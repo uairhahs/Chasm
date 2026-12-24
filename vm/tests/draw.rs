@@ -38,6 +38,12 @@ fn screen_until(vm: &mut Vm, scratch: &Scratch, ok: impl Fn(&Screen) -> bool) ->
     }
 }
 
+/// Whether all of a frame on `BG` is on screen: it gets there top to bottom,
+/// so its last lines have to be there too.
+fn whole(s: &Screen) -> bool {
+    s.pixel(2, 2) == BG && s.pixel(s.width - 3, s.height - 3) == BG
+}
+
 fn centre(r: chasm_core::menu::Rect) -> (u32, u32) {
     (
         u32::try_from(r.x + r.w / 2).unwrap(),
@@ -63,7 +69,7 @@ fn draws_the_background_colour_and_each_entry_icon_in_its_tile() {
         "{}",
         vm.serial()
     );
-    let shot = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == BG);
+    let shot = screen_until(&mut vm, &scratch, whole);
     let size = (
         i32::try_from(shot.width).unwrap(),
         i32::try_from(shot.height).unwrap(),
@@ -232,7 +238,7 @@ fn f10_saves_what_is_on_screen_as_a_png() {
         "{}",
         vm.serial()
     );
-    let shot = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == BG);
+    let shot = screen_until(&mut vm, &scratch, whole);
     vm.key("f10");
     // Saved: the camera notice shows in the top-right corner (lower left of
     // its body, as the host test checks).

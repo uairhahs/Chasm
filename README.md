@@ -81,6 +81,10 @@ don't report problems with Chasm to them.
   `systemctl reboot --boot-loader-entry=`, and `systemd-analyze` showing firmware and loader
   time), and automatic boot assessment: an entry with a boot counter (`+3`) that never comes up
   healthy is passed over for the one before it.
+- **Recovers from a bad start:** if Chasm hangs or panics while it starts, the machine resets and
+  the next start leaves out what it stopped in: the one driver, or graphics and theme (there is a
+  text menu instead). If that fails too, the firmware's next boot option takes over. `chasm.log`
+  says where it stopped.
 - **Btrfs snapshots:** an entry's submenu can list its snapper snapshots; picking one boots it
   on a writable overlay in RAM, even from a signed UKI (see [below](#btrfs-snapshots)).
 - **Every rEFInd/RefindPlus token is accepted**, and every alias (`don't_scan_dirs`,

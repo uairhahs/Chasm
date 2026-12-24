@@ -76,6 +76,44 @@ pub fn usb_pointer_drivers() -> PathBuf {
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
 }
 
+/// rEFInd's ext4 driver, from the nixpkgs the flake pins (`vm-refind`).
+///
+/// # Panics
+/// If `nix` is missing or fails.
+#[must_use]
+pub fn ext4_driver() -> PathBuf {
+    let out = Command::new("nix")
+        .args(["build", "--no-link", "--print-out-paths", ".#vm-refind"])
+        .current_dir(workspace())
+        .output()
+        .expect("nix (rEFInd's drivers come from Nix)");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+        .join("share/refind/drivers_x64/ext4_x64.efi")
+}
+
+/// Give the VMs booted in `scratch` a second disk: ext4, labelled `label`,
+/// holding `file` at `path`.
+///
+/// # Panics
+/// If `mkfs.ext4` is missing or fails.
+pub fn ext4_disk(scratch: &Scratch, label: &str, path: &str, file: &Path) {
+    let staged = scratch.path().join("ext4");
+    let target = staged.join(path);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(file, target).unwrap();
+    // Without the features newer than rEFInd's driver.
+    run(Command::new("mkfs.ext4")
+        .args(["-q", "-O", "^64bit,^metadata_csum", "-L", label, "-d"])
+        .arg(&staged)
+        .arg(scratch.path().join("data.img"))
+        .arg("32M"));
+}
+
 /// Stock RefindPlus, the release Chasm forked from (`vm/refindplus.nix`,
 /// fetched and pinned with Nix), for the differential tests.
 ///
@@ -809,6 +847,7 @@ pub fn png_solid(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
 }
 
 /// A screenshot: width, height and RGB pixels.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Screen {
     pub width: u32,
     pub height: u32,

@@ -11,7 +11,7 @@ use chasm_vm::{Esp, Options, Scratch, Screen, Vm, efi};
 const ABYSS: [u8; 3] = [21, 18, 23];
 
 /// Screenshots until `ok` holds or 20 s pass; the last screenshot either way.
-fn screen_until(vm: &mut Vm, scratch: &Scratch, ok: impl Fn(&Screen) -> bool) -> Screen {
+fn screen_until(vm: &mut Vm, scratch: &Scratch, mut ok: impl FnMut(&Screen) -> bool) -> Screen {
     let start = Instant::now();
     loop {
         let shot = vm.screenshot(scratch);
@@ -22,6 +22,18 @@ fn screen_until(vm: &mut Vm, scratch: &Scratch, ok: impl Fn(&Screen) -> bool) ->
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// The menu once all of it is drawn. The frame reaches the screen top to
+/// bottom, so a screenshot can catch it half done: wait for two alike.
+fn whole_menu(vm: &mut Vm, scratch: &Scratch) -> Screen {
+    let mut last = None;
+    screen_until(vm, scratch, |s| s.pixel(2, 2) == ABYSS);
+    screen_until(vm, scratch, |s| {
+        let same = last.as_ref() == Some(s);
+        last = Some(s.clone());
+        same
+    })
 }
 
 /// Light pixels (icons and text) in the rectangle `(x, y, w, h)`; the
@@ -53,7 +65,7 @@ fn with_no_theme_the_built_in_one_draws_the_banner_an_icon_and_the_title() {
     let scratch = Scratch::new("builtin-theme");
     let config = "timeout 0\nscanfor manual\nmenuentry Alpha {\n    loader /EFI/payload/a.efi\n}\n";
     let mut vm = boot(&scratch, config);
-    let shot = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == ABYSS);
+    let shot = whole_menu(&mut vm, &scratch);
     assert_eq!(shot.pixel(2, 2), ABYSS, "built-in background");
     assert!(
         inked(
@@ -100,7 +112,7 @@ fn the_about_tool_shows_chasm_s_details_and_any_key_returns_to_the_same_menu() {
     let config = "timeout 0\nscanfor manual\nshowtools about, shutdown\n\
                   menuentry Alpha {\n    loader /EFI/payload/a.efi\n}\n";
     let mut vm = boot(&scratch, config);
-    let menu = screen_until(&mut vm, &scratch, |s| s.pixel(2, 2) == ABYSS);
+    let menu = whole_menu(&mut vm, &scratch);
     // A band a quarter of the way in: empty on the menu (its tiles and title
     // are near the centre), crossed by the About screen's long credit line.
     let band = (
