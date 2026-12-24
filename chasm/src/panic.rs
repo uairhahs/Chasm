@@ -29,11 +29,13 @@ static STAGE: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 static STAGE_LEN: AtomicUsize = AtomicUsize::new(0);
 static PANICKING: AtomicUsize = AtomicUsize::new(0);
 
-/// Record that Chasm is now doing `name`.
+/// Record that Chasm is now doing `name`, for a panic and for the timings
+/// in `chasm.log`.
 pub fn stage(name: &'static str) {
     STAGE_LEN.store(0, Ordering::SeqCst);
     STAGE.store(name.as_ptr().cast_mut(), Ordering::SeqCst);
     STAGE_LEN.store(name.len(), Ordering::SeqCst);
+    crate::clock::enter(name);
 }
 
 fn current_stage() -> &'static str {
