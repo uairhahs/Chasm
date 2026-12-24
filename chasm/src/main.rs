@@ -21,6 +21,7 @@ mod scanning;
 mod screen;
 mod shared;
 mod snapshot;
+mod textmenu;
 mod theme;
 mod watchdog;
 
@@ -252,7 +253,7 @@ fn show_menu(
     let geometry = layout(screen, config.entries.len(), tools.len(), config.mouse_size);
     let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
     let assets = theme::load(config, &shown, &geometry, size, &mut |path| {
-        recovery::graphics().then(|| read_bytes(fs, &join(dir, path)))?
+        recovery::theme().then(|| read_bytes(fs, &join(dir, path)))?
     });
     let mut menu = new_menu(config, &geometry, default, screen, &shown);
     let (mut mice, mut touch) = open_pointers(config, screen);
@@ -321,7 +322,9 @@ fn show_menu(
                 let notes = &mut keys.notes;
                 if let Err(e) = start(fs, config, tools, item, &mut fade_out, notes) {
                     println!("chasm: {e}");
+                    painter.text.failed(&e);
                 }
+                painter.text.forget();
                 redraw = true;
             }
             Outcome::Shutdown => {
@@ -348,7 +351,7 @@ fn countdown_label(config: &Config) -> &'static str {
 
 /// The About screen's lines for a screen of `size`, with this machine's
 /// firmware.
-fn about_text(size: (u32, u32)) -> Vec<String> {
+fn about_text(size: Option<(u32, u32)>) -> Vec<String> {
     let firmware = hardware::firmware();
     let uefi = format!("{}", system::uefi_revision());
     builtin::about_lines(env!("CARGO_PKG_VERSION"), &firmware, &uefi, size)
@@ -371,18 +374,18 @@ fn tool_screen(
         write_log(fs, dir, &diagnostics(display.as_deref(), mice, touch, keys));
         report.screen
     } else {
-        display
-            .as_deref()
-            .map_or_else(Vec::new, |d| about_text(d.size()))
+        about_text(display.as_deref().map(screen::Screen::size))
     };
-    let Some(display) = display else {
-        return;
-    };
-    painter.show_text(display, look, &text);
+    let mut display = display;
+    if let Some(display) = display.as_deref_mut() {
+        painter.show_text(display, look, &text);
+    } else {
+        painter.text.read(tool.title(), &text);
+    }
     let mut close = menu::AboutClose::default();
     loop {
         let mut events = Vec::new();
-        read_keys(fs, dir, Some(&mut *display), keys, &mut events);
+        read_keys(fs, dir, display.as_deref_mut(), keys, &mut events);
         mice.poll(&mut events);
         touch.poll(&mut events);
         wait();
@@ -907,45 +910,6 @@ impl<'a> Look<'a> {
     }
 }
 
-/// The menu as text on the firmware's console, where Chasm has no graphics:
-/// in a safe start, or on a machine without any.
-#[derive(Default)]
-struct TextMenu {
-    /// The selected item and open submenu it shows.
-    shown: Option<(Item, Option<(usize, usize)>)>,
-}
-
-impl TextMenu {
-    /// Print the menu again if the selection moved. The countdown is only
-    /// in the first one: a console can be slow, or scroll.
-    fn show(&mut self, menu: &Menu, look: &Look) {
-        let key = (menu.selected(), menu.submenu());
-        if self.shown == Some(key) {
-            return;
-        }
-        println!("");
-        let row = |selected: bool, title: &str| {
-            println!("{} {title}", if selected { ">" } else { " " });
-        };
-        if let Some((entry, selected)) = menu.submenu() {
-            for (i, title) in look.sub_rows.get(entry).into_iter().flatten().enumerate() {
-                row(i == selected, title);
-            }
-        } else {
-            for (i, title) in look.titles.iter().enumerate() {
-                row(menu.selected() == Item::Entry(i), title);
-            }
-            for (i, title) in look.tool_titles.iter().enumerate() {
-                row(menu.selected() == Item::Tool(i), title);
-            }
-        }
-        if let (None, Some(seconds)) = (self.shown, menu.countdown()) {
-            println!("{} in {seconds} seconds", look.countdown_label);
-        }
-        self.shown = Some(key);
-    }
-}
-
 /// Selection, countdown, start screen, notice and open submenu (entry,
 /// row) that a frame shows.
 type Drawn = (Item, Option<u32>, bool, bool, Option<(usize, usize)>);
@@ -960,7 +924,7 @@ struct Painter {
     drawn: Option<Drawn>,
     shown_pointer: Option<(i32, i32)>,
     /// The menu where there is no display.
-    text: TextMenu,
+    text: textmenu::TextMenu,
 }
 
 impl Painter {
@@ -976,7 +940,8 @@ impl Painter {
         look: &Look,
     ) -> bool {
         let Some(shown) = display else {
-            self.text.show(menu, look);
+            menu.as_list();
+            self.text.menu(menu, look);
             recovery::finished();
             clock::shown();
             return false;
@@ -1006,6 +971,8 @@ impl Painter {
     fn show_starting(&mut self, display: Option<&mut screen::Screen>, menu: &Menu, look: &Look) {
         if let Some(display) = display {
             self.paint(display, menu, None, (true, false), look);
+        } else {
+            self.text.starting(menu, look);
         }
     }
 
@@ -1014,7 +981,7 @@ impl Painter {
             frame: Image::solid(size.0, size.1, [0, 0, 0, 255]),
             drawn: None,
             shown_pointer: None,
-            text: TextMenu::default(),
+            text: textmenu::TextMenu::default(),
         }
     }
 
@@ -1157,7 +1124,7 @@ fn whole(frame: &Image) -> Rect {
 /// The pointer devices `config` asks for.
 fn open_pointers(config: &Config, screen: (i32, i32)) -> (Mice, Touch) {
     panic::stage("pointers");
-    if !recovery::graphics() {
+    if !recovery::pointers() {
         return (Mice::default(), Touch::default());
     }
     if config.enable_mouse || config.enable_touch {

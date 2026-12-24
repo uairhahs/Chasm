@@ -140,35 +140,78 @@ fn a_panic_restarts_into_a_safe_start_without_anyone_there() {
     assert!(serial.contains(SAFE), "{serial}");
 }
 
-#[test]
-fn a_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
-    let scratch = Scratch::new("recovery-text");
-    preset_guid_vars(
-        &scratch,
-        false,
-        &[(CHASM, "ChasmStarting", b"1 screen".to_vec())],
-    );
-    let esp = esp("timeout 0").copy(
+/// The text menu writes in place, so its lines have no line breaks.
+fn shows(vm: &Vm, what: &str) -> bool {
+    let until = std::time::Instant::now() + BOOT;
+    while std::time::Instant::now() < until {
+        if vm.serial().contains(what) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn safe_start_after(stage: &str, scratch: &Scratch) -> Vm {
+    let marker = format!("1 {stage}").into_bytes();
+    preset_guid_vars(scratch, false, &[(CHASM, "ChasmStarting", marker)]);
+    let esp = esp("timeout 0\nshowtools about, reboot").copy(
         "EFI/BOOT/drivers_x64/a-fast-watchdog.efi",
         &efi("chasm-fast-watchdog"),
     );
-    let mut vm = Vm::boot(&scratch, &esp, keep_vars());
-    assert!(vm.wait_for("> Alpha", BOOT).is_some(), "{}", vm.serial());
+    Vm::boot(scratch, &esp, keep_vars())
+}
+
+#[test]
+fn a_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
+    let scratch = Scratch::new("recovery-text");
+    let mut vm = safe_start_after("screen", &scratch);
+    assert!(shows(&vm, "> Alpha"), "{}", vm.serial());
     assert!(vm.serial().contains("  Bravo"), "{}", vm.serial());
     assert!(vm.serial().contains("loaded driver"), "{}", vm.serial());
+    assert!(vm.serial().contains("Safe start: "), "{}", vm.serial());
     std::thread::sleep(Duration::from_millis(500));
-    vm.key("right");
-    assert!(
-        vm.wait_for("> Bravo", Duration::from_secs(5)).is_some(),
-        "{}",
-        vm.serial()
-    );
+
+    // Down goes to the next row, and leaves the others alone.
+    let tools = vm.serial().matches("System Restart").count();
+    vm.key("down");
+    assert!(shows(&vm, "> Bravo"), "{}", vm.serial());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(vm.serial().matches("System Restart").count(), tools);
+    vm.screenshot(&scratch).expect("a screenshot");
+
+    // From the last entry on to the tools, which work without graphics.
+    vm.key("down");
+    assert!(shows(&vm, "> About"), "{}", vm.serial());
+    vm.key("ret");
+    assert!(shows(&vm, "Press any key to return"), "{}", vm.serial());
+    std::thread::sleep(Duration::from_millis(500));
+    vm.key("spc");
+    std::thread::sleep(Duration::from_millis(500));
+    vm.key("up");
+    std::thread::sleep(Duration::from_millis(500));
     vm.key("ret");
     let line = vm.wait_for(STARTED, Duration::from_secs(10));
     assert!(
         line.is_some_and(|l| l.contains(r"\EFI\payload\b.efi")),
         "{}",
         vm.serial()
+    );
+}
+
+#[test]
+fn a_start_that_stopped_in_the_theme_keeps_the_graphical_menu() {
+    let scratch = Scratch::new("recovery-theme");
+    let mut vm = safe_start_after("theme", &scratch);
+    assert!(vm.wait_for(MENU, BOOT).is_some(), "{}", vm.serial());
+    std::thread::sleep(Duration::from_secs(1));
+    vm.key("ret");
+    boots_alpha(&mut vm);
+    assert!(!vm.serial().contains("> Alpha"), "{}", vm.serial());
+    let log = log(&scratch);
+    assert!(
+        log.contains("blits ") && !log.contains("no graphics output"),
+        "{log}"
     );
 }
 

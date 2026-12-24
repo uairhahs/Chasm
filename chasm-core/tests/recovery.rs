@@ -1,6 +1,6 @@
 //! Seam: what Chasm makes of the marker the last start left.
 
-use chasm_core::recovery::{BadDrivers, DriverFile, Drivers, Start, plan};
+use chasm_core::recovery::{BadDrivers, Display, DriverFile, Drivers, Start, plan};
 
 #[test]
 fn a_start_after_one_that_finished_is_normal() {
@@ -37,21 +37,43 @@ fn a_marker_that_makes_no_sense_is_ignored() {
     }
 }
 
-fn left_out(marker: &str) -> (Drivers, bool) {
+const ALL: Display = Display {
+    graphics: true,
+    theme: true,
+    pointers: true,
+};
+const TEXT: Display = Display {
+    graphics: false,
+    theme: false,
+    pointers: false,
+};
+
+fn left_out(marker: &str) -> (Drivers, Display) {
     let plan = plan(Some(marker.as_bytes()));
     assert_eq!(plan.start, Start::Safe);
-    (plan.drivers, plan.graphics)
+    (plan.drivers, plan.display)
 }
 
 #[test]
 fn a_safe_start_leaves_out_only_what_the_last_one_stopped_in() {
     let driver = Drivers::Except("ext4 x64.efi".into());
-    assert_eq!(left_out("1 driver ext4 x64.efi"), (driver, true));
-    for stage in ["1 screen", "1 theme", "1 pointers", "1 menu"] {
-        assert_eq!(left_out(stage), (Drivers::All, false), "{stage}");
+    assert_eq!(left_out("1 driver ext4 x64.efi"), (driver, ALL));
+    for stage in ["1 screen", "1 menu"] {
+        assert_eq!(left_out(stage), (Drivers::All, TEXT), "{stage}");
     }
+    // The screen itself worked: Chasm's own look, or no pointer, will do.
+    let plain = Display {
+        theme: false,
+        ..ALL
+    };
+    assert_eq!(left_out("1 theme"), (Drivers::All, plain));
+    let keys_only = Display {
+        pointers: false,
+        ..ALL
+    };
+    assert_eq!(left_out("1 pointers"), (Drivers::All, keys_only));
     // Reading a disk goes through whichever driver has it.
-    assert_eq!(left_out("1 scan"), (Drivers::None, true));
+    assert_eq!(left_out("1 scan"), (Drivers::None, ALL));
 }
 
 #[test]
@@ -63,7 +85,7 @@ fn a_safe_start_leaves_out_everything_when_the_cause_is_unknown() {
         "1 ",
         "1 new stage",
     ] {
-        assert_eq!(left_out(stage), (Drivers::None, false), "{stage}");
+        assert_eq!(left_out(stage), (Drivers::None, TEXT), "{stage}");
     }
 }
 
@@ -71,7 +93,7 @@ fn a_safe_start_leaves_out_everything_when_the_cause_is_unknown() {
 fn a_normal_start_leaves_out_nothing() {
     for marker in [None, Some(&b"0 files"[..])] {
         let plan = plan(marker);
-        assert_eq!((plan.drivers, plan.graphics), (Drivers::All, true));
+        assert_eq!((plan.drivers, plan.display), (Drivers::All, ALL));
     }
 }
 

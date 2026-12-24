@@ -38,13 +38,35 @@ impl Drivers {
     }
 }
 
+/// Which parts of the graphical menu to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Display {
+    /// Without it, the menu is text on the firmware's console.
+    pub graphics: bool,
+    /// The user's theme; Chasm's own look without it.
+    pub theme: bool,
+    pub pointers: bool,
+}
+
+impl Display {
+    const ALL: Self = Self {
+        graphics: true,
+        theme: true,
+        pointers: true,
+    };
+    const TEXT: Self = Self {
+        graphics: false,
+        theme: false,
+        pointers: false,
+    };
+}
+
 /// How to start, and a line for `chasm.log` if the last start failed.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan {
     pub start: Start,
     pub drivers: Drivers,
-    /// Graphics, theme and pointers; a text menu without them.
-    pub graphics: bool,
+    pub display: Display,
     pub note: Option<String>,
 }
 
@@ -57,15 +79,29 @@ pub fn driver_stage(name: &str) -> String {
 const DRIVER: &str = "driver ";
 
 /// What a safe start still uses after one that stopped in `stage`.
-fn keep(stage: &str) -> (Drivers, bool) {
+fn keep(stage: &str) -> (Drivers, Display) {
     if let Some(name) = stage.strip_prefix(DRIVER) {
-        return (Drivers::Except(name.into()), true);
+        return (Drivers::Except(name.into()), Display::ALL);
     }
     match stage {
-        "screen" | "theme" | "pointers" | "menu" => (Drivers::All, false),
+        "screen" | "menu" => (Drivers::All, Display::TEXT),
+        "theme" => {
+            let display = Display {
+                theme: false,
+                ..Display::ALL
+            };
+            (Drivers::All, display)
+        }
+        "pointers" => {
+            let display = Display {
+                pointers: false,
+                ..Display::ALL
+            };
+            (Drivers::All, display)
+        }
         // Reading a disk goes through whichever driver has it.
-        "scan" => (Drivers::None, true),
-        _ => (Drivers::None, false),
+        "scan" => (Drivers::None, Display::ALL),
+        _ => (Drivers::None, Display::TEXT),
     }
 }
 
@@ -106,14 +142,14 @@ pub fn plan(marker: Option<&[u8]>) -> Plan {
         ),
         _ => (Start::Normal, None),
     };
-    let (drivers, graphics) = match (start, read) {
+    let (drivers, display) = match (start, read) {
         (Start::Safe, Some((_, stage))) => keep(stage),
-        _ => (Drivers::All, true),
+        _ => (Drivers::All, Display::ALL),
     };
     Plan {
         start,
         drivers,
-        graphics,
+        display,
         note,
     }
 }
