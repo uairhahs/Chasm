@@ -116,5 +116,5 @@ fuzz_target!(|input: Input| {
     let _ = scan::scan(&mut disk, &rules, &place);
     let _ = bls::found(&mut disk);
     let _ = bls::snapshots(&mut disk, "arch");
-    let _ = linux::release_name(&mut disk);
+    let _ = linux::release(&mut disk);
 });
