@@ -31,6 +31,7 @@
       packages.${system} = rec {
         chasm = pkgs.callPackage ./nix/package.nix { };
         bios = import ./nix/bios.nix { inherit pkgs; };
+        usb-image = pkgs.callPackage ./nix/usb-image.nix { inherit chasm; };
         shim-fedora = import ./nix/shim-fedora.nix { inherit pkgs; };
         vm-qemu = nixpkgs-qemu.legacyPackages.${system}.qemu;
         # For its ext4 driver (vm/tests/filesystem_driver.rs); newer nixpkgs
