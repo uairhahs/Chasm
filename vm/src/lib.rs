@@ -809,6 +809,7 @@ pub fn png_solid(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
 }
 
 /// A screenshot: width, height and RGB pixels.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Screen {
     pub width: u32,
     pub height: u32,
