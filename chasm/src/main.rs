@@ -1026,11 +1026,8 @@ impl Painter {
         let Some(display) = display else {
             return;
         };
-        let base = self.frame.clone();
         for step in (0..STEPS).rev() {
-            let mut frame = base.clone();
-            frame.fade(step * 256 / STEPS);
-            display.show_at(&frame, 0, 0);
+            display.show_faded(&self.frame, 0, 0, step * 256 / STEPS);
         }
         self.frame.fade(0);
         display.mirror(&self.frame);
@@ -1108,7 +1105,7 @@ impl Painter {
         let shown = pointer
             .zip(theme.pointer.as_ref())
             .map(|(at, image)| (image, at, geometry.pointer));
-        for area in areas {
+        for area in areas.into_iter().flat_map(screen::strips) {
             if let Some((x, y, image)) = render::compose(&self.frame, area, shown) {
                 display.show_at(&image, x, y);
             }

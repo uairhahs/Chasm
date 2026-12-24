@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 
 use chasm_core::config::Resolution;
+use chasm_core::menu::Rect;
 use chasm_core::render::Image;
 use chasm_core::screen::pick_mode;
 use uefi::Handle;
@@ -175,28 +176,62 @@ impl Screen {
 
     /// Copy `image` to the display with its top-left corner at (`x`, `y`).
     pub fn show_at(&mut self, image: &Image, x: i32, y: i32) {
+        self.show_faded(image, x, y, 256);
+    }
+
+    /// [`Self::show_at`] with every colour scaled by `level`/256. It goes in
+    /// strips: a copy of a whole 4K frame takes 35 MB, which a machine with
+    /// little memory may not have.
+    pub fn show_faded(&mut self, image: &Image, x: i32, y: i32, level: u32) {
         let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
             return;
         };
-        let frame = image;
-        self.pixels.clear();
-        self.pixels.extend(
-            frame
-                .pixels()
-                .iter()
-                .map(|&[r, g, b, _]| BltPixel::new(r, g, b)),
-        );
-        let dims = (frame.width() as usize, frame.height() as usize);
-        let sent = self.gop.blt(BltOp::BufferToVideo {
-            buffer: &self.pixels,
-            src: BltRegion::Full,
-            dest: (x, y),
-            dims,
-        });
-        self.blits += 1;
-        if let Err(e) = sent {
-            self.failed += 1;
-            self.last_error = Some(e.status());
+        let width = image.width() as usize;
+        if width == 0 {
+            return;
+        }
+        let level = level.min(256);
+        let fade = |c: u8| u8::try_from(u32::from(c) * level / 256).unwrap_or(u8::MAX);
+        let rows = strip_rows(width);
+        for (i, strip) in image.pixels().chunks(width * rows).enumerate() {
+            self.pixels.clear();
+            self.pixels.extend(
+                strip
+                    .iter()
+                    .map(|&[r, g, b, _]| BltPixel::new(fade(r), fade(g), fade(b))),
+            );
+            let sent = self.gop.blt(BltOp::BufferToVideo {
+                buffer: &self.pixels,
+                src: BltRegion::Full,
+                dest: (x, y + i * rows),
+                dims: (width, strip.len() / width),
+            });
+            self.blits += 1;
+            if let Err(e) = sent {
+                self.failed += 1;
+                self.last_error = Some(e.status());
+            }
         }
     }
+}
+
+/// Rows of `width` pixels to handle at a time: about 1 MiB of them.
+fn strip_rows(width: usize) -> usize {
+    ((1 << 18) / width.max(1)).max(1)
+}
+
+/// `area` cut into strips small enough to copy one at a time.
+pub fn strips(area: Rect) -> impl Iterator<Item = Rect> {
+    let rows = i32::try_from(strip_rows(usize::try_from(area.w).unwrap_or(0))).unwrap_or(i32::MAX);
+    let mut done = 0;
+    core::iter::from_fn(move || {
+        let h = (area.h - done).min(rows);
+        let strip = Rect {
+            y: area.y + done,
+            h,
+            ..area
+        };
+        done += h;
+        (h > 0).then_some(strip)
+    })
 }
