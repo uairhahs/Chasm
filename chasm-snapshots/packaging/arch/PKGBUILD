@@ -6,7 +6,7 @@
 #   CHASM_GIT=file:///path/to/chasm CHASM_REF=branch=my-branch makepkg -si
 
 pkgname=chasm-snapshots
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Keeps the ESP in step with snapper so Chasm can boot btrfs snapshots'
 arch=('x86_64')
