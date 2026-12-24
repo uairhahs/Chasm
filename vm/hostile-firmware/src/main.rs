@@ -20,7 +20,7 @@ use uefi::proto::loaded_image::LoadedImage;
 use uefi::{Guid, Identify, boot, println};
 use uefi_raw::protocol::console::{
     GraphicsOutputBltOperation, GraphicsOutputBltPixel, GraphicsOutputProtocol, SimplePointerMode,
-    SimplePointerProtocol, SimplePointerState, SimpleTextOutputProtocol,
+    SimplePointerProtocol, SimplePointerState, SimpleTextInputExProtocol, SimpleTextOutputProtocol,
 };
 use uefi_raw::protocol::file_system::{
     FileAttribute, FileMode, FileProtocolV1, SimpleFileSystemProtocol,
@@ -38,6 +38,7 @@ fn main() -> Status {
     unsafe {
         match fault.as_str() {
             "console-fails" => console_fails(),
+            "keyboard-dead" => keyboard_dead(),
             "blits-fail" => graphics(|gop| (*gop).blt = blt_fails),
             "blits-hang" => graphics(|gop| {
                 let free = BLTS
@@ -119,6 +120,29 @@ unsafe extern "efiapi" fn output_fails(
 }
 
 // Graphics.
+
+/// The console never has a key; the keyboards themselves still do.
+unsafe fn keyboard_dead() {
+    unsafe extern "efiapi" fn no_key<P, K>(_: *mut P, _: *mut K) -> Status {
+        Status::NOT_READY
+    }
+    let Some(table) = uefi::table::system_table_raw() else {
+        return;
+    };
+    unsafe {
+        let table = table.as_ref();
+        (*table.stdin).read_key_stroke = no_key;
+        let mut console: *mut c_void = core::ptr::null_mut();
+        let _ = ((*table.boot_services).handle_protocol)(
+            table.stdin_handle,
+            &SimpleTextInputExProtocol::GUID,
+            &raw mut console,
+        );
+        if !console.is_null() {
+            (*console.cast::<SimpleTextInputExProtocol>()).read_key_stroke_ex = no_key;
+        }
+    }
+}
 
 unsafe fn graphics(change: impl FnMut(*mut GraphicsOutputProtocol)) {
     unsafe { each(&uefi::proto::console::gop::GraphicsOutput::GUID, change) }

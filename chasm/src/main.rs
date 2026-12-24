@@ -12,6 +12,7 @@ mod disks;
 mod files;
 mod firmware_boot;
 mod hardware;
+mod keyboard;
 mod loader_interface;
 mod panic;
 mod pci;
@@ -608,6 +609,9 @@ fn diagnostics(
         );
     }
     let _ = writeln!(out, "touch devices: {}", touch.devices.len());
+    if keyboard::fell_back() {
+        out.push_str("the console gave no keys; read from the keyboards themselves\n");
+    }
     let codes: Vec<String> = keys.special.iter().map(|c| format!("{c:#06x}")).collect();
     let _ = writeln!(out, "special keys (F10 is 0x0014): {}", codes.join(" "));
     let _ = writeln!(
@@ -1423,7 +1427,7 @@ fn read_keys(
 /// The next key, with its firmware scan code when it is a special key
 /// (logged: laptop function keys often arrive as something else).
 fn read_key() -> Option<(Key, Option<u16>)> {
-    let key = system::with_stdin(uefi::proto::console::text::Input::read_key).ok()??;
+    let key = keyboard::read()?;
     let scan = match key {
         UefiKey::Special(code) => Some(code.0),
         UefiKey::Printable(_) => None,

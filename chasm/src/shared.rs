@@ -18,7 +18,7 @@ pub fn open<P: ProtocolPointer + ?Sized>(handle: Handle) -> uefi::Result<ScopedP
     // SAFETY: with GetProtocol the interface could be removed while in use.
     // That takes disconnecting its driver or closing its image, and Chasm,
     // the only one running, does neither to what it opens here: volumes,
-    // disks, the TPM and loaded images. It only takes over, and so
+    // disks, the TPM, keyboards and loaded images. It only takes over, and so
     // disconnects drivers from, screens and pointers.
     unsafe { boot::open_protocol::<P>(params, OpenProtocolAttributes::GetProtocol) }
 }
