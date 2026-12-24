@@ -1,5 +1,6 @@
 //! `config.conf` parsing.
 
+use crate::layout::RowOffsets;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -38,6 +39,8 @@ pub struct Config {
     pub enable_touch: bool,
     /// Pointer size in pixels; values under 16 are ignored, as in RefindPlus.
     pub mouse_size: Option<u32>,
+    /// `row_icons_move`, `row_icons_tune`, `row_tools_tune`.
+    pub rows: RowOffsets,
     /// Pointer speed, clamped to 1..=32.
     pub mouse_speed: Option<u32>,
     /// The tools row, in order, without repeats.
@@ -226,10 +229,11 @@ impl Ignored {
             | "disable_bootlogo_clear" | "supply_nvme" | "enable_esp_filter"
             | "disable_esp_filter" | "disable_espfilter" | "scale_ui" | "renderer_direct_gop"
             | "direct_gop_renderer" | "continue_on_warning" | "decouple_key_f10"
-            | "icon_row_move" | "icon_row_tune" | "scan_delay" | "ransom_drives"
+            | "scan_delay" | "ransom_drives"
             | "windows_recovery_files" | "write_systemd_vars"
             | "extra_kernel_version_strings" | "badram_tag_list" | "badram_fix_list"
             | "badram_tag_mode" | "badram_fix_type" | "badram_tag_type" | "badram_tag_wide"
+            | "badram_tag_qwik"
             | "badram_fix_wide" | "max_snapshots" | "max_tags" | "support_gzipped_loaders"
             | "unicode_collation" | "mitigate_primed_buffer"
             // menuentry bodies
@@ -516,6 +520,13 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
             "decline_help_text" | "decline_text_help" | "decline_texthelp" => {
                 config.decline_help_text = boolean(&tokens);
             }
+            "row_icons_move" | "icon_row_move" => {
+                signed(value.as_deref(), &mut config.rows.icons_move);
+            }
+            "row_icons_tune" | "icon_row_tune" => {
+                signed(value.as_deref(), &mut config.rows.icons_tune);
+            }
+            "row_tools_tune" => signed(value.as_deref(), &mut config.rows.tools_tune),
             "mouse_size" => {
                 if let Some(n) = number(value.as_deref()).filter(|&n| n >= 16) {
                     config.mouse_size = Some(n);
@@ -561,20 +572,7 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
                     read(config, &text, None);
                 }
             }
-            "sync_trust" => {
-                if !config.sync_trust_none {
-                    if !config.sync_trust_read {
-                        config.sync_trust_read = true;
-                        config.sync_trust = SyncTrust::default();
-                    }
-                    if tokens[1..].iter().any(|f| f.eq_ignore_ascii_case("none")) {
-                        config.sync_trust_none = true;
-                        config.sync_trust = SyncTrust::default();
-                    } else {
-                        config.sync_trust.read(&tokens[1..]);
-                    }
-                }
-            }
+            "sync_trust" => read_sync_trust(config, &tokens[1..]),
             "scanfor" => read_scanfor(config, &tokens[1..]),
             "dont_scan_volumes" | "don't_scan_volumes" => {
                 config.dont_scan_volumes = list(&tokens[1..]);
@@ -594,6 +592,24 @@ fn read(config: &mut Config, text: &str, mut include: Option<IncludeLoader>) {
             }
             other => note(&mut config.ignored, other),
         }
+    }
+}
+
+/// `sync_trust`: the first line replaces the defaults, later ones add to it,
+/// and `none` anywhere wins.
+fn read_sync_trust(config: &mut Config, words: &[String]) {
+    if config.sync_trust_none {
+        return;
+    }
+    if !config.sync_trust_read {
+        config.sync_trust_read = true;
+        config.sync_trust = SyncTrust::default();
+    }
+    if words.iter().any(|f| f.eq_ignore_ascii_case("none")) {
+        config.sync_trust_none = true;
+        config.sync_trust = SyncTrust::default();
+    } else {
+        config.sync_trust.read(words);
     }
 }
 
@@ -635,6 +651,13 @@ fn boolean(tokens: &[String]) -> bool {
             .iter()
             .any(|f| v.eq_ignore_ascii_case(f))
     })
+}
+
+/// A number with an optional sign. Anything else leaves `target` alone.
+fn signed(value: Option<&str>, target: &mut i32) {
+    if let Some(n) = value.and_then(|v| v.parse().ok()) {
+        *target = n;
+    }
 }
 
 fn number(value: Option<&str>) -> Option<u32> {

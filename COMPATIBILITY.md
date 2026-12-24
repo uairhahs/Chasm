@@ -87,8 +87,9 @@ a VM test for anything visible from outside.
       (UEFI) from ...", "Instance: Linux via UKI - CachyOS", distribution
       guessed from the path)
 - [x] A scanned Windows loader starts through `BootNext` like a stanza
-- [x] `also_scan_dirs` (with RefindPlus's quirk: only while nothing was
-      found on the volume; defaults `boot`, `@/boot`), `dont_scan_dirs`,
+- [x] `also_scan_dirs` (always scanned; RefindPlus skips them once it has
+      found a loader on the volume). When nothing was found: `boot`,
+      `@/boot`, `root/boot`, `@root/boot`. `dont_scan_dirs`,
       `dont_scan_files` (`+` adds to the list), `dont_scan_volumes`
       (default `LRS_ESP`), `volume:` prefixes
 - [ ] `enable_esp_filter`, `follow_symlinks`, `scan_delay`,
@@ -102,7 +103,9 @@ a VM test for anything visible from outside.
       `refind_linux.conf` (and its other names) with `%v`; its other lines
       as submenu entries; `fold_linux_kernels` (default on) puts older
       kernels in the newest one's submenu; distribution from
-      `os-release` `ID`/`DISTRIB_ID`/`NAME`/`ID_LIKE`, else the path
+      `os-release` `ID`/`DISTRIB_ID`/`NAME`/`ID_LIKE`, else the path;
+      MX Linux from `etc/mx-version`; the icons of the distributions in
+      `ID_LIKE` stand in for a missing one
 - [ ] `extra_kernel_version_strings`; options from `/etc/fstab` or the
       partition types when there is no `refind_linux.conf` (Chasm passes
       only `initrd=` then); `CapitalisedCase`'s special cases (Chasm
@@ -182,7 +185,9 @@ a VM test for anything visible from outside.
       `hwtest`, `arrows`, `hints`, `editor`, `badges`, `all`
 - [ ] `small_icon_size`, `big_icon_size`, `scale_ui`, `decline_help_size`,
       `decline_help_icon`, `decline_help_text`
-- [ ] `icon_row_move`, `icon_row_tune`
+- [x] `row_icons_move`, `row_icons_tune` (also as `icon_row_move`,
+      `icon_row_tune`) and `row_tools_tune`, from RefindPlus 0.14.2.AG; the
+      rows always stay on the screen
 - [ ] `use_graphics_for`; pre-launch text screen otherwise
 - [ ] Exit logo (`disable_exitlogo_clear/image/scale`)
 - [ ] `renderer_direct_gop`
@@ -209,7 +214,7 @@ a VM test for anything visible from outside.
 - [ ] `write_systemd_vars` (`LoaderDevicePartUUID`)
 - [ ] Shim/MOK: loaders signed with a MOK key start when Chasm runs under shim
 - [ ] `ransom_drives`, `unicode_collation`
-- [ ] `badram_tag_list`, `badram_tag_mode`, `badram_tag_wide`
+- [ ] `badram_tag_list`, `badram_tag_mode`, `badram_tag_wide` (`badram_tag_qwik`)
 - [ ] `supply_nvme`
 - [x] `sync_trust`: start a loader by setting `BootNext` and rebooting, so
       the firmware starts it directly (see Windows below); `verify` is read
