@@ -140,29 +140,56 @@ fn a_panic_restarts_into_a_safe_start_without_anyone_there() {
     assert!(serial.contains(SAFE), "{serial}");
 }
 
-#[test]
-fn a_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
-    let scratch = Scratch::new("recovery-text");
-    preset_guid_vars(
-        &scratch,
-        false,
-        &[(CHASM, "ChasmStarting", b"1 screen".to_vec())],
-    );
-    let esp = esp("timeout 0").copy(
+/// The text menu writes in place, so its lines have no line breaks.
+fn shows(vm: &Vm, what: &str) -> bool {
+    let until = std::time::Instant::now() + BOOT;
+    while std::time::Instant::now() < until {
+        if vm.serial().contains(what) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn start_after(marker: &str, scratch: &Scratch) -> Vm {
+    let marker = marker.as_bytes().to_vec();
+    preset_guid_vars(scratch, false, &[(CHASM, "ChasmStarting", marker)]);
+    let esp = esp("timeout 0\nshowtools about, reboot").copy(
         "EFI/BOOT/drivers_x64/a-fast-watchdog.efi",
         &efi("chasm-fast-watchdog"),
     );
-    let mut vm = Vm::boot(&scratch, &esp, keep_vars());
-    assert!(vm.wait_for("> Alpha", BOOT).is_some(), "{}", vm.serial());
+    Vm::boot(scratch, &esp, keep_vars())
+}
+
+#[test]
+fn a_safe_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
+    let scratch = Scratch::new("recovery-text");
+    let mut vm = start_after("2 screen", &scratch);
+    assert!(shows(&vm, "> Alpha"), "{}", vm.serial());
     assert!(vm.serial().contains("  Bravo"), "{}", vm.serial());
     assert!(vm.serial().contains("loaded driver"), "{}", vm.serial());
+    assert!(vm.serial().contains("Chasm: Safe Mode"), "{}", vm.serial());
     std::thread::sleep(Duration::from_millis(500));
-    vm.key("right");
-    assert!(
-        vm.wait_for("> Bravo", Duration::from_secs(5)).is_some(),
-        "{}",
-        vm.serial()
-    );
+
+    // Down goes to the next row, and leaves the others alone.
+    let tools = vm.serial().matches("System Restart").count();
+    vm.key("down");
+    assert!(shows(&vm, "> Bravo"), "{}", vm.serial());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(vm.serial().matches("System Restart").count(), tools);
+    vm.screenshot(&scratch).expect("a screenshot");
+
+    // From the last entry on to the tools, which work without graphics.
+    vm.key("down");
+    assert!(shows(&vm, "> About"), "{}", vm.serial());
+    vm.key("ret");
+    assert!(shows(&vm, "Press any key to return"), "{}", vm.serial());
+    std::thread::sleep(Duration::from_millis(500));
+    vm.key("spc");
+    std::thread::sleep(Duration::from_millis(500));
+    vm.key("up");
+    std::thread::sleep(Duration::from_millis(500));
     vm.key("ret");
     let line = vm.wait_for(STARTED, Duration::from_secs(10));
     assert!(
@@ -170,6 +197,25 @@ fn a_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
         "{}",
         vm.serial()
     );
+}
+
+/// A cut in the power or a bug can stop a start at any stage. None of them
+/// says that the screen can't be used.
+#[test]
+fn a_safe_start_has_a_graphical_menu() {
+    for stage in ["theme", "screen", "files"] {
+        let scratch = Scratch::new(&format!("recovery-graphical-{stage}"));
+        let mut vm = start_after(&format!("1 {stage}"), &scratch);
+        assert!(vm.wait_for(MENU, BOOT).is_some(), "{}", vm.serial());
+        std::thread::sleep(Duration::from_secs(1));
+        vm.key("ret");
+        boots_alpha(&mut vm);
+        assert!(!vm.serial().contains("> Alpha"), "{}", vm.serial());
+        let log = log(&scratch);
+        assert!(!log.contains("no graphics output"), "{log}");
+        assert!(log.contains("blits ") && log.contains("failed 0"), "{log}");
+        assert!(log.contains("safe start: "), "{log}");
+    }
 }
 
 #[test]

@@ -82,9 +82,10 @@ don't report problems with Chasm to them.
   time), and automatic boot assessment: an entry with a boot counter (`+3`) that never comes up
   healthy is passed over for the one before it.
 - **Recovers from a bad start:** if Chasm hangs or panics while it starts, the machine resets and
-  the next start leaves out what it stopped in: the one driver, or graphics and theme (there is a
-  text menu instead). If that fails too, the firmware's next boot option takes over. `chasm.log`
-  says where it stopped.
+  the next start leaves out what it stopped in: the one driver, the theme or the pointers. After
+  trouble with the screen it draws a plain graphical menu, and if that fails as well, a text one.
+  When nothing is left to leave out, the firmware's next boot option takes over. `chasm.log` says
+  where it stopped.
 - **Copes with bad firmware:** VM tests make the firmware fail on purpose (screens that reject or
   hang on images, full or read-only variable storage, short disk reads and more), and the default
   entry still has to start. With several screens, the menu is on all of them.

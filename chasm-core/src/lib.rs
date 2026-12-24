@@ -19,5 +19,6 @@ pub mod scan;
 pub mod screen;
 pub mod screenshot;
 pub mod smbios;
+pub mod textmenu;
 pub mod tools;
 pub mod volumes;

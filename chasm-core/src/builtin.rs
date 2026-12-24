@@ -249,9 +249,15 @@ pub fn font_advances(font: &Image) -> Vec<u32> {
 
 /// The About screen's lines, under the emblem: Chasm's name and version,
 /// what it is, where it came from, its licence, then the machine's
-/// `firmware` (vendor and revision), `uefi` version and `screen` size.
+/// `firmware` (vendor and revision), `uefi` version and `screen` size, if
+/// Chasm draws on one.
 #[must_use]
-pub fn about_lines(version: &str, firmware: &str, uefi: &str, screen: (u32, u32)) -> Vec<String> {
+pub fn about_lines(
+    version: &str,
+    firmware: &str,
+    uefi: &str,
+    screen: Option<(u32, u32)>,
+) -> Vec<String> {
     [
         format!("Chasm {version}"),
         "A fast, memory-safe boot manager for UEFI PCs".into(),
@@ -262,7 +268,10 @@ pub fn about_lines(version: &str, firmware: &str, uefi: &str, screen: (u32, u32)
         "github.com/uairhahs/chasm".into(),
         String::new(),
         format!("Firmware: {firmware}, UEFI {uefi}"),
-        format!("Screen: {} x {}", screen.0, screen.1),
+        screen.map_or_else(
+            || "Screen: text only".into(),
+            |(width, height)| format!("Screen: {width} x {height}"),
+        ),
     ]
     .into()
 }

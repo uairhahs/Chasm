@@ -103,7 +103,7 @@ fn built_in_glyphs_advance_by_their_ink_width_and_the_space_by_a_quarter_height(
 
 #[test]
 fn about_lines_name_chasm_its_origins_licence_and_the_machine() {
-    let lines = builtin::about_lines("0.2.0", "EDK II 1.00", "2.70", (1280, 800));
+    let lines = builtin::about_lines("0.2.0", "EDK II 1.00", "2.70", Some((1280, 800)));
     assert_eq!(lines[0], "Chasm 0.2.0");
     let text = lines.join("\n");
     for needle in [
@@ -382,4 +382,10 @@ fn about_text_that_fits_keeps_the_font_s_size() {
     assert_eq!(cols.last().unwrap() - cols[0] + 1, 5 * 34);
     let rows = inked_rows(&fb);
     assert_eq!(rows.last().unwrap() - rows[0] + 1, 56);
+}
+
+#[test]
+fn the_about_screen_says_when_there_is_only_text() {
+    let lines = builtin::about_lines("0.2.0", "EDK II 1.00", "2.70", None);
+    assert_eq!(lines.last().map(String::as_str), Some("Screen: text only"));
 }

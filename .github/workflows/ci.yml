@@ -13,6 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Every VM test file is in one group of the vm job
+        run: >-
+          diff <(sed -n 's/^ *tests: //p' .github/workflows/ci.yml | tr ' ' '\n' | sort)
+          <(ls vm/tests | sed 's/\.rs$//' | sort)
       # rust-toolchain.toml pins the toolchain, its components and the UEFI target.
       - run: rustup toolchain install
       - run: cargo fmt --all --check
@@ -25,8 +29,22 @@ jobs:
       - run: cargo build --release --target x86_64-unknown-uefi -p chasm
 
   vm:
-    name: VM and NixOS tests
+    name: VM tests (${{ matrix.group }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The files in vm/tests, in groups that take about as long as each
+        # other; the check job fails if one is missing here.
+        include:
+          - group: 1
+            tests: boot builtin hostile_firmware measured_boot resolution tools
+          - group: 2
+            tests: keys scan secure_boot shim snapshots touch watchdog
+          - group: 3
+            tests: boot_counting make_default panic preview recovery usb_image volumes
+          - group: 4
+            tests: bios draw filesystem_driver firmware_boot hardware loader_interface parity timeout
     steps:
       - uses: actions/checkout@v5
       - name: Let the runner user use KVM
@@ -41,7 +59,23 @@ jobs:
       # writes firmware variables with virt-firmware (through uvx) and signs
       # test binaries with sbsign for the Secure Boot tests. QEMU is the
       # flake's pinned vm-qemu (see flake.nix).
-      - run: nix shell .#vm-qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool -c cargo test -p chasm-vm --no-fail-fast
+      - run: >-
+          nix shell .#vm-qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool
+          -c cargo test -p chasm-vm --no-fail-fast --lib $(printf -- '--test %s ' $TESTS)
+        env:
+          TESTS: ${{ matrix.tests }}
+
+  nixos:
+    name: NixOS tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Let the runner user use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: cachix/install-nix-action@v31
       - run: nix flake check -L
 
   fuzz:

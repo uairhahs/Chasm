@@ -8,6 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+/// What the menu of a safe start is called, so nobody wonders where their
+/// theme or mouse went.
+pub const SAFE_TITLE: &str = "Chasm: Safe Mode";
+
 /// How this start goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
@@ -38,13 +42,48 @@ impl Drivers {
     }
 }
 
+/// Which parts of the graphical menu to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct Display {
+    /// Without it, the menu is text on the firmware's console.
+    pub graphics: bool,
+    /// The resolution from the config; the firmware's without it.
+    pub set_mode: bool,
+    /// The user's theme; Chasm's own look without it.
+    pub theme: bool,
+    pub pointers: bool,
+}
+
+impl Display {
+    const ALL: Self = Self {
+        graphics: true,
+        set_mode: true,
+        theme: true,
+        pointers: true,
+    };
+    /// The least a graphical menu needs.
+    const SIMPLE: Self = Self {
+        graphics: true,
+        set_mode: false,
+        theme: false,
+        pointers: false,
+    };
+    const TEXT: Self = Self {
+        graphics: false,
+        ..Self::SIMPLE
+    };
+}
+
 /// How to start, and a line for `chasm.log` if the last start failed.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan {
     pub start: Start,
+    /// Which try this is, as the marker counts them. A hand-back is 0: the
+    /// next start is a normal one, and says what happened.
+    pub attempt: u8,
     pub drivers: Drivers,
-    /// Graphics, theme and pointers; a text menu without them.
-    pub graphics: bool,
+    pub display: Display,
     pub note: Option<String>,
 }
 
@@ -57,26 +96,29 @@ pub fn driver_stage(name: &str) -> String {
 const DRIVER: &str = "driver ";
 
 /// What a safe start still uses after one that stopped in `stage`.
-fn keep(stage: &str) -> (Drivers, bool) {
+fn keep(stage: &str) -> (Drivers, Display) {
     if let Some(name) = stage.strip_prefix(DRIVER) {
-        return (Drivers::Except(name.into()), true);
+        return (Drivers::Except(name.into()), Display::ALL);
     }
     match stage {
-        "screen" | "theme" | "pointers" | "menu" => (Drivers::All, false),
+        "screen" | "menu" => (Drivers::All, Display::SIMPLE),
+        "theme" => {
+            let display = Display {
+                theme: false,
+                ..Display::ALL
+            };
+            (Drivers::All, display)
+        }
+        "pointers" => {
+            let display = Display {
+                pointers: false,
+                ..Display::ALL
+            };
+            (Drivers::All, display)
+        }
         // Reading a disk goes through whichever driver has it.
-        "scan" => (Drivers::None, true),
-        _ => (Drivers::None, false),
-    }
-}
-
-/// Which try a start of this kind is, as the marker counts them. A hand-back
-/// is 0: the next start is a normal one, and says what happened.
-#[must_use]
-pub fn attempt(start: Start) -> u8 {
-    match start {
-        Start::Normal => 1,
-        Start::Safe => 2,
-        Start::HandBack => 0,
+        "scan" => (Drivers::None, Display::ALL),
+        _ => (Drivers::None, Display::SIMPLE),
     }
 }
 
@@ -87,34 +129,42 @@ pub fn plan(marker: Option<&[u8]>) -> Plan {
     let read = marker
         .and_then(|m| core::str::from_utf8(m).ok())
         .and_then(|m| m.split_once(' '));
-    let (start, note) = match read {
-        Some(("0", stage)) => (
-            Start::Normal,
-            Some(format!(
-                "two starts in a row failed, the last in \"{stage}\"; the firmware took over"
-            )),
-        ),
-        Some(("1", stage)) => (
-            Start::Safe,
-            Some(format!(
-                "safe start: the last start stopped in \"{stage}\" (it hung, panicked or was switched off)"
-            )),
-        ),
-        Some(("2", stage)) => (
-            Start::HandBack,
-            Some(format!("the safe start stopped in \"{stage}\" too")),
-        ),
-        _ => (Start::Normal, None),
-    };
-    let (drivers, graphics) = match (start, read) {
-        (Start::Safe, Some((_, stage))) => keep(stage),
-        _ => (Drivers::All, true),
-    };
-    Plan {
-        start,
-        drivers,
-        graphics,
+    let normal = |note| Plan {
+        start: Start::Normal,
+        attempt: 1,
+        drivers: Drivers::All,
+        display: Display::ALL,
         note,
+    };
+    let safe = |attempt, (drivers, display), note| Plan {
+        start: Start::Safe,
+        attempt,
+        drivers,
+        display,
+        note: Some(note),
+    };
+    match read {
+        Some(("0", stage)) => normal(Some(format!(
+            "two starts in a row failed, the last in \"{stage}\"; the firmware took over"
+        ))),
+        Some(("1", stage)) => safe(
+            2,
+            keep(stage),
+            format!(
+                "safe start: the last start stopped in \"{stage}\" (it hung, panicked or was switched off)"
+            ),
+        ),
+        Some(("2", stage @ ("screen" | "menu"))) => safe(
+            3,
+            (Drivers::All, Display::TEXT),
+            format!("safe start: the last one stopped in \"{stage}\" too; using text"),
+        ),
+        Some(("2" | "3", stage)) => Plan {
+            start: Start::HandBack,
+            attempt: 0,
+            ..normal(Some(format!("the safe start stopped in \"{stage}\" too")))
+        },
+        _ => normal(None),
     }
 }
 

@@ -306,6 +306,7 @@ mod repaint {
             }
         }
         Theme {
+            title: Some("Chasm: Safe Mode"),
             banner: Some(banner),
             banner_fill: true,
             selection_big: Some(Image::solid(8, 8, [255, 0, 0, 128])),
@@ -814,4 +815,35 @@ fn the_countdown_label_can_say_shutdown() {
     // The tiny font draws only 'A' (cell 33); "Shutdown in 3 Seconds" has
     // none, so the countdown line is empty where "Automatic" had its 'A'.
     assert_eq!(fb.pixel(933, 633), [21, 18, 23, 255]);
+}
+
+/// Someone who gets the plain look of a safe start must see why.
+#[test]
+fn a_title_shows_above_the_entries_and_nowhere_else() {
+    let size = (1280, 800);
+    let plain = Theme {
+        font: chasm_core::builtin::font(chasm_core::builtin::font_height(size.1)),
+        ..theme()
+    };
+    let titled = Theme {
+        title: Some(chasm_core::recovery::SAFE_TITLE),
+        ..plain.clone()
+    };
+    let icons = [None, None];
+    let scene = Scene {
+        titles: &["CachyOS", "Windows"],
+        icons: &icons,
+        ..scene()
+    };
+    let (without, with) = (draw(&plain, &scene, size), draw(&titled, &scene, size));
+    let row = layout((1280, 800), 2, 0, None).entries[0].y.unsigned_abs();
+    let ink: Vec<(u32, u32)> = (0..size.1)
+        .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+        .filter(|&(x, y)| without.pixel(x, y) != with.pixel(x, y))
+        .collect();
+    assert_ne!(ink, []);
+    assert!(ink.iter().all(|&(_, y)| y > row / 2 && y < row));
+    let left = ink.iter().map(|p| p.0).min().unwrap();
+    let right = size.0 - ink.iter().map(|p| p.0).max().unwrap();
+    assert!(left.abs_diff(right) < 12, "{left} {right}");
 }

@@ -17,8 +17,11 @@ const STARTING: &CStr16 = cstr16!("ChasmStarting");
 
 /// This start's number in the marker; 0 until [`begin`].
 static ATTEMPT: AtomicU8 = AtomicU8::new(0);
-/// Whether this start draws: a safe one may not.
+/// What this start shows: a safe one may leave parts out.
 static GRAPHICS: AtomicBool = AtomicBool::new(true);
+static SET_MODE: AtomicBool = AtomicBool::new(true);
+static THEME: AtomicBool = AtomicBool::new(true);
+static POINTERS: AtomicBool = AtomicBool::new(true);
 /// Whether the variable is there and has to go.
 static MARKED: AtomicBool = AtomicBool::new(false);
 
@@ -28,8 +31,11 @@ pub fn begin() -> Plan {
         .ok()
         .map(|(data, _)| data);
     let plan = recovery::plan(last.as_deref());
-    ATTEMPT.store(recovery::attempt(plan.start), Ordering::SeqCst);
-    GRAPHICS.store(plan.graphics, Ordering::SeqCst);
+    ATTEMPT.store(plan.attempt, Ordering::SeqCst);
+    GRAPHICS.store(plan.display.graphics, Ordering::SeqCst);
+    SET_MODE.store(plan.display.set_mode, Ordering::SeqCst);
+    THEME.store(plan.display.theme, Ordering::SeqCst);
+    POINTERS.store(plan.display.pointers, Ordering::SeqCst);
     match (plan.start, &last) {
         (Start::HandBack, Some(last)) => {
             set(recovery::stage(last));
@@ -39,9 +45,29 @@ pub fn begin() -> Plan {
     plan
 }
 
-/// Whether to use graphics, the theme and pointers.
+/// Whether to use graphics at all.
 pub fn graphics() -> bool {
     GRAPHICS.load(Ordering::SeqCst)
+}
+
+/// Whether to change the screen's mode.
+pub fn set_mode() -> bool {
+    SET_MODE.load(Ordering::SeqCst)
+}
+
+/// Whether to use the user's theme.
+pub fn theme() -> bool {
+    THEME.load(Ordering::SeqCst)
+}
+
+/// Whether to use mice and touch screens.
+pub fn pointers() -> bool {
+    POINTERS.load(Ordering::SeqCst)
+}
+
+/// Whether this is a safe start.
+pub fn safe() -> bool {
+    ATTEMPT.load(Ordering::SeqCst) > 1
 }
 
 /// Chasm is about to do `stage`, which could hang. Each call writes to the

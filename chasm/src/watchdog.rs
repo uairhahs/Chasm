@@ -10,6 +10,11 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use uefi::{Status, boot};
 
+/// How long the menu may take between two signs of life.
+static MENU: AtomicU32 = AtomicU32::new(FIVE_MINUTES);
+
+const FIVE_MINUTES: u32 = 5 * 60;
+
 /// Turn the watchdog off. Returns a line for `chasm.log` if the firmware
 /// refused; one without a watchdog has nothing to turn off.
 pub fn disarm() -> Option<String> {
@@ -26,18 +31,32 @@ pub fn disarm() -> Option<String> {
 pub fn arm() {
     // Without a watchdog the loader starts as it always did, so an error
     // changes nothing.
-    let _ = set();
+    let _ = set(FIVE_MINUTES);
 }
 
-fn set() -> uefi::Result {
+/// A safe start is about to use the screen, which may be what hung: a
+/// minute is plenty, and nobody should wait another five.
+pub fn hurry() {
+    MENU.store(60, Ordering::Relaxed);
+    let _ = rewind();
+}
+
+/// Text is all that is left, and may be slow: no hurry any more.
+pub fn patient() {
+    MENU.store(FIVE_MINUTES, Ordering::Relaxed);
+}
+
+fn set(seconds: u32) -> uefi::Result {
     // Codes up to 0xffff are the firmware's own.
-    boot::set_watchdog_timer(5 * 60, 0x1_0000, None)
+    boot::set_watchdog_timer(seconds as usize, 0x1_0000, None)
 }
 
-/// Wind the watchdog back to 5 minutes while the menu waits. One that can't
+/// Wind the watchdog back while the menu waits. One that can't
 /// be is turned off, with a line for `chasm.log` if that fails too.
 pub fn rewind() -> Option<String> {
-    set().err().and_then(|_| disarm())
+    set(MENU.load(Ordering::Relaxed))
+        .err()
+        .and_then(|_| disarm())
 }
 
 /// [`rewind`], for each pass of a loop that waits [`crate::POLL_MS`]: every
