@@ -17,6 +17,7 @@ mod scanning;
 mod screen;
 mod snapshot;
 mod theme;
+mod watchdog;
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -241,8 +242,8 @@ fn show_menu(
         hints: !config.hide_hints,
         countdown_label: countdown_label(config),
     };
-    let mut redraw = true;
-    let mut painter = Painter::new(size);
+    let (mut redraw, mut painter) = (true, Painter::new(size));
+    keys.notes.extend(watchdog::disarm());
     loop {
         if redraw && let Some(display) = display.as_mut() {
             let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
@@ -1475,7 +1476,7 @@ fn start(
                     Some(handle) => match load_from(handle, &loader) {
                         Ok(image) => {
                             ready();
-                            return start_with(image, boot.options.as_deref())
+                            return start_with(image, boot.options.as_deref(), true)
                                 .map_err(|e| format!("start {loader}: {e}"));
                         }
                         Err(e) => notes.push(format!("{e}; trying Chasm's own volume")),
@@ -1519,13 +1520,15 @@ fn start(
     };
     let image = load(fs, &path)?;
     ready();
-    start_with(image, options.as_deref()).map_err(|e| format!("start {path}: {e}"))
+    let is_loader = !matches!(item, Item::Tool(_));
+    start_with(image, options.as_deref(), is_loader).map_err(|e| format!("start {path}: {e}"))
 }
 
 /// Start `image` with `options` as its command line (UCS-2 with its
-/// terminating null, as RefindPlus passes it).
+/// terminating null, as RefindPlus passes it). A loader (`is_loader`) runs
+/// under the watchdog; a tool, which may stay open for hours, doesn't.
 #[allow(unsafe_code)]
-fn start_with(image: uefi::Handle, options: Option<&str>) -> Result<(), String> {
+fn start_with(image: uefi::Handle, options: Option<&str>, is_loader: bool) -> Result<(), String> {
     let options = options
         .map(CString16::try_from)
         .transpose()
@@ -1541,7 +1544,15 @@ fn start_with(image: uefi::Handle, options: Option<&str>) -> Result<(), String> 
         unsafe { loaded.set_load_options(bytes.as_ptr(), size) };
     }
     loader_interface::time("LoaderTimeExecUSec", ticks());
-    boot::start_image(image).map_err(|e| e.to_string())
+    if is_loader {
+        watchdog::arm();
+    } else {
+        let _ = watchdog::disarm();
+    }
+    let ended = boot::start_image(image).map_err(|e| e.to_string());
+    // It gave up, and the menu may wait again.
+    let _ = watchdog::disarm();
+    ended
 }
 
 /// Reset the machine; only returns (with an error) if the firmware does.

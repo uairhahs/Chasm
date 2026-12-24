@@ -47,6 +47,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chasm-fast-watchdog"
+version = "0.2.0"
+dependencies = [
+ "uefi",
+ "uefi-raw",
+]
+
+[[package]]
 name = "chasm-payload"
 version = "0.2.0"
 dependencies = [
