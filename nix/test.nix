@@ -15,6 +15,7 @@ self:
       virtualisation.useEFIBoot = true;
       boot.loader.chasm.enable = true;
       boot.loader.efi.canTouchEfiVariables = true;
+      boot.loader.chasm.keepFirst = true;
       boot.loader.timeout = 1;
       environment.systemPackages = [ pkgs.efibootmgr ];
       environment.etc."machine-id".text = "1234567890abcdef1234567890abcdef\n";
@@ -41,6 +42,24 @@ self:
 
     with subtest("the firmware has a Chasm boot entry"):
         machine.succeed("efibootmgr | grep -q Chasm")
+
+    with subtest("keepFirst puts Chasm back at the front of BootOrder"):
+        chasm = machine.succeed(
+            "efibootmgr | sed -nE 's/^Boot([0-9A-Fa-f]{4})\\*? Chasm.*/\\1/p'"
+        ).strip()
+        assert chasm, "no Chasm entry"
+        # A new entry goes to the front, as another loader's installer would.
+        machine.succeed(
+            "src=$(findmnt -no SOURCE /boot); "
+            "efibootmgr --quiet --create --disk /dev/$(lsblk -no PKNAME $src) "
+            "--part $(cat /sys/class/block/$(basename $src)/partition) "
+            "--loader '\\EFI\\BOOT\\BOOTX64.EFI' --label Other"
+        )
+        order = machine.succeed("efibootmgr | sed -n 's/^BootOrder: //p'").strip()
+        assert not order.startswith(chasm), order
+        machine.succeed("/run/current-system/bin/switch-to-configuration boot")
+        order = machine.succeed("efibootmgr | sed -n 's/^BootOrder: //p'").strip()
+        assert order.split(",")[0] == chasm, order
 
     with subtest("Chasm started the kernel with the entry's options and initrd"):
         cmdline = machine.succeed("cat /proc/cmdline")
