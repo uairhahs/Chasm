@@ -39,6 +39,16 @@
         default = chasm;
       };
 
+      # `nix develop .#fuzz`: a nightly compiler (fixed by flake.lock) for
+      # cargo-fuzz, and cargo-deny; everything else builds with rust-toolchain.toml's.
+      devShells.${system}.fuzz = pkgs.mkShell {
+        packages = [
+          (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.minimal))
+          pkgs.cargo-fuzz
+          pkgs.cargo-deny
+        ];
+      };
+
       nixosModules = rec {
         chasm = import ./nix/module.nix self;
         default = chasm;

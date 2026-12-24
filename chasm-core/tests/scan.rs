@@ -139,6 +139,18 @@ fn files_that_are_not_x64_programs_are_skipped() {
     assert_eq!(loaders(&found), ["\\EFI\\real\\loader.efi"]);
 }
 
+/// The end of a name was looked at by cutting it at a byte, which panics
+/// inside a character.
+#[test]
+fn names_in_any_script_can_be_scanned() {
+    let mut tree = Tree::default();
+    for name in ["ҩя", "é.é", "日本語", "ブート.efi", "𝄞x"] {
+        tree = tree.efi(&format!("EFI\\{name}\\{name}"));
+    }
+    let found = scan(&mut tree, &Rules::default(), &here());
+    assert_eq!(loaders(&found), [r"\EFI\ブート.efi\ブート.efi"]);
+}
+
 #[test]
 fn newer_loaders_in_a_directory_come_first() {
     let mut t =

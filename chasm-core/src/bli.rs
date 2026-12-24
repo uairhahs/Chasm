@@ -65,16 +65,32 @@ pub fn find(ids: &[(String, Item)], wanted: &str) -> Option<Item> {
         .map(|(_, item)| *item)
 }
 
+/// On a mismatch only the last `*` takes one more character, so this ends in
+/// at most `pattern` times `text` steps.
 fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    match (pattern.first(), text.first()) {
-        (None, None) => true,
-        (Some(b'*'), _) => {
-            glob(&pattern[1..], text) || (!text.is_empty() && glob(pattern, &text[1..]))
+    let (mut p, mut t) = (0, 0);
+    // After the last `*`, and how far the text it covers goes.
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                p += 1;
+                star = Some((p, t));
+            }
+            Some(&c) if c == b'?' || c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => {
+                let Some((after, covered)) = star else {
+                    return false;
+                };
+                star = Some((after, covered + 1));
+                (p, t) = (after, covered + 1);
+            }
         }
-        (Some(b'?'), Some(_)) => glob(&pattern[1..], &text[1..]),
-        (Some(p), Some(t)) if p == t => glob(&pattern[1..], &text[1..]),
-        _ => false,
     }
+    pattern[p..].iter().all(|&c| c == b'*')
 }
 
 /// A default (`loader.conf`, `LoaderEntryDefault`) that names a submenu

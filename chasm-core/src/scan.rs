@@ -846,5 +846,7 @@ fn in_list(name: &str, list: &[&str]) -> bool {
 
 /// `name` (already lower-case) ends with `suffix`.
 fn has_suffix(name: &str, suffix: &str) -> bool {
+    // As bytes: cutting the text could cut a character in two.
+    let (name, suffix) = (name.as_bytes(), suffix.as_bytes());
     name.len() >= suffix.len() && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
 }
