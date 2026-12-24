@@ -1,6 +1,6 @@
 //! Seam: what Chasm makes of the marker the last start left.
 
-use chasm_core::recovery::{Drivers, Start, plan};
+use chasm_core::recovery::{BadDrivers, DriverFile, Drivers, Start, plan};
 
 #[test]
 fn a_start_after_one_that_finished_is_normal() {
@@ -73,4 +73,48 @@ fn a_normal_start_leaves_out_nothing() {
         let plan = plan(marker);
         assert_eq!((plan.drivers, plan.graphics), (Drivers::All, true));
     }
+}
+
+fn file(name: &str, size: u64) -> DriverFile {
+    DriverFile {
+        name: name.into(),
+        size,
+        modified: 7,
+    }
+}
+
+#[test]
+fn a_driver_is_bad_after_two_strikes_in_a_row() {
+    let mut bad = BadDrivers::parse("");
+    let ext4 = file("ext4 x64.efi", 10);
+    bad.strike(&ext4);
+    assert!(!bad.contains(&ext4));
+    // Kept from one start to the next.
+    let mut bad = BadDrivers::parse(&bad.encode());
+    bad.strike(&ext4);
+    let mut bad = BadDrivers::parse(&bad.encode());
+    assert!(bad.contains(&ext4));
+    assert!(!bad.contains(&file("btrfs.efi", 10)));
+    // Another file by that name starts afresh.
+    assert!(!bad.contains(&file("ext4 x64.efi", 11)));
+    bad.strike(&file("ext4 x64.efi", 11));
+    assert!(!bad.contains(&file("ext4 x64.efi", 11)));
+}
+
+#[test]
+fn a_driver_that_loads_loses_its_strike() {
+    let mut bad = BadDrivers::parse("");
+    let ext4 = file("ext4.efi", 10);
+    bad.strike(&ext4);
+    assert!(bad.clear(&ext4));
+    assert!(!bad.clear(&ext4), "nothing left to clear");
+    bad.strike(&ext4);
+    assert!(!bad.contains(&ext4));
+}
+
+#[test]
+fn a_damaged_record_of_bad_drivers_is_ignored() {
+    let bad = BadDrivers::parse("x\n2 a b c.efi\n\n2 10\n2 10 7 good.efi\n");
+    assert!(bad.contains(&file("good.efi", 10)));
+    assert_eq!(bad.encode(), "2 10 7 good.efi\n");
 }

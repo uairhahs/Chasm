@@ -117,7 +117,7 @@ open until it is understood.
         firmware's console reports every write as failed, and
         `uefi::println!` panics on a failed write. Chasm's own `println!`
         (`chasm/src/console.rs`) ignores console errors; a test driver that
-        makes every console write fail (`vm/broken-console`) reproduces the
+        makes every console write fail (now `vm/hostile-firmware`, `console-fails`) reproduces the
         panic in the VM.
   - [x] Confirmed on the machine (2026-12-20): the menu appears, the
         default entry starts on its own, and the previous panic is in

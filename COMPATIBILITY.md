@@ -300,9 +300,8 @@ PCs), so a fleet can use one boot manager everywhere.
 - [x] NixOS module `boot.loader.chasm.bios` (stage 2 in the BIOS boot
       partition or the MBR gap, as GRUB embeds `core.img`); NixOS VM test
       moving an MBR machine from GRUB to Chasm and booting NixOS
-- [ ] Chasm holds its own volume open exclusively while a loader runs; a
-      loader opening that volume exclusively too fails (the test payload
-      opens it as Linux's EFI stub and GRUB do, non-exclusively)
+- [x] A loader can open the volume Chasm was started from exclusively
+      (the test payload does)
 - [x] Try on a real VPS (SeaBIOS, GPT disk with a BIOS boot partition)
 - [ ] Try on real hardware with a legacy BIOS
 

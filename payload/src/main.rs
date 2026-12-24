@@ -1,5 +1,6 @@
 //! Test payload for chasm's VM tests: prints the path it was loaded from on
-//! the console (which OVMF mirrors to the serial port) and powers off;
+//! the console (which OVMF mirrors to the serial port) and powers off; one
+//! with "returns" in its path returns instead;
 //! one whose path contains "slow" waits 10 s first, and one with "hang"
 //! in its path, or a `\chasm-payload.hang` file on its volume, never gets
 //! that far. The path and options
@@ -65,6 +66,9 @@ fn main() -> Status {
         println!("chasm-payload pcrs: {pcrs}");
         print_event_log();
     }
+    if path.as_deref().is_some_and(|p| p.contains("returns")) {
+        return Status::ABORTED;
+    }
     // A "slow" loader keeps the screen as chasm left it, for screenshots.
     if path.as_deref().is_some_and(|p| p.contains("slow")) {
         boot::stall(core::time::Duration::from_secs(10));
@@ -108,28 +112,13 @@ fn file_path(bytes: &[u8]) -> alloc::string::String {
     path
 }
 
-/// The volume the payload was loaded from.
-///
-/// It is opened as Linux's EFI stub and GRUB open theirs, not exclusively:
-/// Chasm holds its own volume open exclusively while it runs.
-#[allow(unsafe_code)]
+/// The volume the payload was loaded from, opened exclusively: a loader may
+/// do that, so Chasm must not be in the way.
 fn own_volume() -> Option<boot::ScopedProtocol<uefi::proto::media::fs::SimpleFileSystem>> {
     let device = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
         .ok()
         .and_then(|image| image.device())?;
-    // SAFETY: GetProtocol doesn't stop the owner from closing the protocol,
-    // but nothing does while the payload runs, and it ends in a reset.
-    unsafe {
-        boot::open_protocol(
-            boot::OpenProtocolParams {
-                handle: device,
-                agent: boot::image_handle(),
-                controller: None,
-            },
-            boot::OpenProtocolAttributes::GetProtocol,
-        )
-    }
-    .ok()
+    boot::open_protocol_exclusive(device).ok()
 }
 
 /// Whether a test put `\chasm-payload.hang` on the payload's volume.

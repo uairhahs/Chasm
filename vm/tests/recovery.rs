@@ -4,7 +4,9 @@
 
 use std::time::Duration;
 
-use chasm_vm::{Esp, Options, Scratch, Vm, efi, preset_guid_vars, read_from_image};
+use chasm_vm::{
+    Esp, Options, Scratch, Vm, efi, ext4_driver, preset_guid_vars, read_from_image, write_to_image,
+};
 
 /// Chasm's vendor GUID.
 const CHASM: &str = "566b7a8d-3efe-4971-b945-33f954bd69d8";
@@ -92,9 +94,35 @@ fn only_the_driver_that_hangs_is_left_out_of_the_next_start() {
     );
     assert!(!log.contains("no graphics output"), "{log}");
 
-    // One safe start, then Chasm tries as normal again.
+    // Once could be a power cut: Chasm tries the driver again.
     drop(vm);
     hangs(&mut Vm::reboot(&scratch, keep_vars()));
+    boots_alpha(&mut Vm::reboot(&scratch, keep_vars()));
+
+    // Twice in a row, and it stays out of normal starts too.
+    let mut vm = Vm::reboot(&scratch, keep_vars());
+    boots_alpha(&mut vm);
+    assert!(!vm.serial().contains(SAFE), "{}", vm.serial());
+    let log = self::log(&scratch);
+    assert!(
+        log.contains("note: driver b-hang.efi hung or panicked twice"),
+        "{log}"
+    );
+
+    // Until there is another file by that name.
+    drop(vm);
+    write_to_image(
+        &scratch.path().join("esp.img"),
+        "EFI/BOOT/drivers_x64/b-hang.efi",
+        &ext4_driver(),
+    );
+    let mut vm = Vm::reboot(&scratch, keep_vars());
+    boots_alpha(&mut vm);
+    assert!(
+        vm.serial().contains("loaded driver b-hang.efi"),
+        "{}",
+        vm.serial()
+    );
 }
 
 #[test]

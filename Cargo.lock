@@ -30,14 +30,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chasm-broken-console"
-version = "0.2.0"
-dependencies = [
- "uefi",
- "uefi-raw",
-]
-
-[[package]]
 name = "chasm-core"
 version = "0.2.0"
 dependencies = [
@@ -48,6 +40,14 @@ dependencies = [
 
 [[package]]
 name = "chasm-fast-watchdog"
+version = "0.2.0"
+dependencies = [
+ "uefi",
+ "uefi-raw",
+]
+
+[[package]]
+name = "chasm-hostile-firmware"
 version = "0.2.0"
 dependencies = [
  "uefi",

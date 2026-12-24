@@ -71,25 +71,3 @@ fn a_panic_is_reported_in_the_next_starts_log() {
     let log = read_log();
     assert!(!log.contains("last start panicked"), "{log}");
 }
-
-/// One desktop's AMI firmware: once Chasm has the screen, every console
-/// write reports an error. `uefi::println!` panicked on that and powered
-/// the machine off; Chasm's output must shrug it off and boot.
-#[test]
-fn a_console_that_rejects_writes_does_not_stop_the_boot() {
-    let scratch = Scratch::new("broken-console");
-    let esp = esp().copy(
-        "EFI/BOOT/drivers_x64/broken-console.efi",
-        &efi("chasm-broken-console"),
-    );
-    let mut vm = Vm::boot(&scratch, &esp, options());
-    vm.wait_exit(Duration::from_secs(60));
-    let serial = vm.serial();
-    assert!(!serial.contains("[PANIC]"), "{serial}");
-    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
-        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
-    assert!(
-        log.contains("chasm 0.2"),
-        "Chasm never started an entry:\n{log}\n{serial}"
-    );
-}
