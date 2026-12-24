@@ -4,6 +4,7 @@
 //! and `AddLoaderEntry` (titles and OS types). Mac loaders are not looked
 //! for; Linux kernels without an `.efi` name come in a later slice.
 
+use crate::linux::Release;
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
@@ -46,7 +47,8 @@ pub struct Rules {
     pub dont_scan_dirs: Vec<String>,
     /// `dont_scan_files`: `name`, `dir\name` or `volume:dir\name`.
     pub dont_scan_files: Vec<String>,
-    /// `also_scan_dirs`, scanned when nothing else was found on a volume.
+    /// `also_scan_dirs`: always scanned (RefindPlus: only when nothing else
+    /// was found on the volume).
     pub also_scan_dirs: Vec<String>,
     /// `linux_prefixes`: kernel file name prefixes.
     pub linux_prefixes: Vec<String>,
@@ -195,9 +197,14 @@ const OTHER_ARCHES: [&str; 3] = ["ia32", "aa64", "mips"];
 /// RefindPlus `LINUX_PREFIXES` (x64).
 const LINUX_PREFIXES: [&str; 3] = ["vmlinuz", "kernel", "bzImage"];
 
-/// RefindPlus `MAIN_LINUX_DISTROS`.
-const DISTROS: [&str; 16] = [
+/// Where a volume's kernels may be, tried when nothing else was found on it:
+/// `boot`, and the same in the usual names for a btrfs root subvolume.
+const BOOT_DIRS: [&str; 4] = ["boot", "@\\boot", "root\\boot", "@root\\boot"];
+
+/// RefindPlus `MAIN_LINUX_DISTROS`, and the ones 0.14.2.AG added icons for.
+const DISTROS: [&str; 20] = [
     "Arch",
+    "Bazzite",
     "CachyOS",
     "Debian",
     "Deepin",
@@ -207,17 +214,20 @@ const DISTROS: [&str; 16] = [
     "Gentoo",
     "LinuxMint",
     "Manjaro",
+    "Omarchy",
     "OpenSUSE",
+    "Pop",
     "Redhat",
     "Slackware",
+    "SteamOS",
     "SUSE",
     "Ubuntu",
     "Zorin",
 ];
 
 /// Every loader on one volume, in RefindPlus's order: Windows, the root
-/// directory, `EFI\Linux`, each other `EFI\<dir>`, then `also_scan_dirs`
-/// and `EFI\BOOT\bootx64.efi` only if nothing else was found.
+/// directory, `EFI\Linux`, each other `EFI\<dir>` and `also_scan_dirs`; then,
+/// only if nothing else was found, `BOOT_DIRS` and `EFI\BOOT\bootx64.efi`.
 pub fn scan(files: &mut dyn Files, rules: &Rules, place: &Place) -> Vec<Found> {
     let mut s = Scanner {
         files,
@@ -225,6 +235,7 @@ pub fn scan(files: &mut dyn Files, rules: &Rules, place: &Place) -> Vec<Found> {
         place,
         found: Vec::new(),
         claimed: Vec::new(),
+        scanned: Vec::new(),
         fallback: true,
         release_read: false,
         release: None,
@@ -250,21 +261,18 @@ pub fn scan(files: &mut dyn Files, rules: &Rules, place: &Place) -> Vec<Found> {
             s.fallback = false;
         }
     }
-    // RefindPlus scans `also_scan_dirs` only while no loader was found.
-    let also: Vec<String> = rules.also_scan_dirs.clone();
-    for dir in also
-        .iter()
-        .chain(["boot".to_owned(), "@/boot".to_owned()].iter())
-    {
-        if !s.fallback {
-            break;
-        }
+    for dir in &rules.also_scan_dirs {
         let (volume, dir) = split_volume(dir);
         if volume.is_some_and(|v| !s.named(v)) {
             continue;
         }
         let dir = clean(dir);
         if !dir.is_empty() && s.dir(&dir) {
+            s.fallback = false;
+        }
+    }
+    for dir in BOOT_DIRS {
+        if s.fallback && s.dir(dir) {
             s.fallback = false;
         }
     }
@@ -287,12 +295,14 @@ struct Scanner<'a> {
     found: Vec<Found>,
     /// Programs `loader\\entries` already starts (left out of plain scanning).
     claimed: Vec<String>,
+    /// Directories `dir` has been through, so none is listed twice.
+    scanned: Vec<String>,
     /// Nothing found yet that makes the fallback loader redundant.
     fallback: bool,
     /// `os-release` has been read (into `release`).
     release_read: bool,
-    /// The volume's distribution name from `os-release`.
-    release: Option<String>,
+    /// The volume's distribution from `os-release`.
+    release: Option<Release>,
 }
 
 impl Scanner<'_> {
@@ -349,6 +359,11 @@ impl Scanner<'_> {
         if !self.should_scan(path) || TOOL_DIRS.iter().any(|t| t.eq_ignore_ascii_case(path)) {
             return false;
         }
+        let key = path.to_ascii_lowercase();
+        if self.scanned.contains(&key) {
+            return false;
+        }
+        self.scanned.push(key);
         let mut loaders: Vec<FileEntry> = Vec::new();
         let entries = self.files.list(path);
         for entry in &entries {
@@ -369,6 +384,7 @@ impl Scanner<'_> {
                 || lower.starts_with("efi_shell-")
                 || entries.iter().any(|e| e.name.eq_ignore_ascii_case(&signed))
                 || self.claimed.iter().any(|c| c.eq_ignore_ascii_case(&full))
+                || self.already_found(&full)
                 || !self.valid_loader(&full);
             if !skip {
                 loaders.push(entry.clone());
@@ -397,6 +413,14 @@ impl Scanner<'_> {
             }
         }
         !loaders.is_empty()
+    }
+
+    /// `path` is an entry already: `windows` and `linux_dir` look in
+    /// directories that `also_scan_dirs` can name too.
+    fn already_found(&self, path: &str) -> bool {
+        self.found
+            .iter()
+            .any(|f| f.loader.trim_start_matches('\\').eq_ignore_ascii_case(path))
     }
 
     /// RefindPlus `ShouldScan`: not Chasm's own directory, not memtest, not
@@ -499,10 +523,10 @@ impl Scanner<'_> {
             .chain(self.rules.linux_prefixes.iter().map(String::as_str))
     }
 
-    fn release(&mut self) -> Option<String> {
+    fn release(&mut self) -> Option<Release> {
         if !self.release_read {
             self.release_read = true;
-            self.release = crate::linux::release_name(self.files);
+            self.release = crate::linux::release(self.files);
         }
         self.release.clone()
     }
@@ -524,7 +548,7 @@ impl Scanner<'_> {
             let d = describe(
                 path,
                 &self.rules.linux_prefixes,
-                release.as_deref(),
+                release.as_ref(),
                 self.rules.fold_linux_kernels,
             );
             if stub {
@@ -573,11 +597,11 @@ fn is_stub(path: &str, extra_prefixes: &[String]) -> bool {
 fn describe_stub(
     path: &str,
     extra_prefixes: &[String],
-    release: Option<&str>,
+    release: Option<&Release>,
     fold: bool,
 ) -> (String, Option<char>, Vec<String>) {
     let lower = path.to_ascii_lowercase();
-    let guessed = release.map(ToOwned::to_owned).or_else(|| {
+    let guessed = release.map(|r| r.name.clone()).or_else(|| {
         if lower.contains(".fc") {
             Some("Fedora".to_owned())
         } else if lower.contains(".el") {
@@ -596,17 +620,12 @@ fn describe_stub(
             alloc::vec!["os_linux".to_owned()],
         );
     };
-    let show = if name.eq_ignore_ascii_case("LinuxMint") {
-        "Mint".to_owned()
-    } else if name.to_ascii_lowercase().contains("opensuse") {
-        "OpenSUSE".to_owned()
-    } else {
-        name
-    };
-    let icons = alloc::vec![
-        format!("os_{}", show.to_ascii_lowercase()),
-        "os_linux".to_owned()
-    ];
+    let (show, mut icons) = distro_look(&name);
+    // The distribution's own icon, else that of the one it is based on.
+    for like in release.iter().flat_map(|r| &r.like) {
+        icons.push(format!("os_{}", like.to_ascii_lowercase()));
+    }
+    icons.push("os_linux".to_owned());
     let title = if fold {
         format!("Instance: Linux via Stub - {show}")
     } else {
@@ -633,12 +652,27 @@ fn describe_stub(
     (title, Some('L'), icons)
 }
 
+/// How to show the distribution `name`, and its icon.
+fn distro_look(name: &str) -> (String, Vec<String>) {
+    let lower = name.to_ascii_lowercase();
+    let (show, icon) = match lower.as_str() {
+        "linuxmint" => ("Mint", "mint"),
+        "mx" => ("MX Linux", "mx"),
+        "pop" => ("Pop!_OS", "pop"),
+        "steamos" => ("SteamOS", "steamos"),
+        "zorin" => ("Zorin OS", "zorin"),
+        l if l.contains("opensuse") => ("OpenSUSE", "opensuse"),
+        l => (name, l),
+    };
+    (show.to_owned(), alloc::vec![format!("os_{icon}")])
+}
+
 /// RefindPlus `AddLoaderEntry` for a loader found by scanning (no title
 /// given): its title, OS type and icons, from its path.
 fn describe(
     path: &str,
     extra_prefixes: &[String],
-    release: Option<&str>,
+    release: Option<&Release>,
     fold: bool,
 ) -> (String, Option<char>, Vec<String>) {
     let lower = path.to_ascii_lowercase();
@@ -670,10 +704,8 @@ fn describe(
             || (uki && file_name(&lower).contains(d.as_str()))
     });
     if let Some(distro) = distro {
-        let show = match *distro {
-            "LinuxMint" => "Mint",
-            other => other,
-        };
+        let (show, mut icons) = distro_look(distro);
+        icons.push("os_linux".to_owned());
         let via = if stub {
             " via Stub"
         } else if uki {
@@ -687,10 +719,6 @@ fn describe(
         } else {
             ""
         };
-        let icons = alloc::vec![
-            format!("os_{}", show.to_ascii_lowercase()),
-            "os_linux".to_owned()
-        ];
         return (
             format!("Instance: Linux{via} - {show}"),
             ostype.or(Some('L')),

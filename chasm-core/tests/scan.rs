@@ -766,3 +766,76 @@ fn a_loader_is_read_whole_only_if_it_could_be_the_fallback() {
     assert!(whole("systemd-bootx64.efi"), "{:?}", t.read);
     assert!(!whole("grubx64.efi"), "{:?}", t.read);
 }
+
+#[test]
+fn also_scan_dirs_are_scanned_even_when_other_loaders_were_found() {
+    let mut t = Tree::default()
+        .efi("EFI\\ubuntu\\grubx64.efi")
+        .efi("custom\\tool.efi")
+        .efi("boot\\other.efi");
+    let rules = Rules {
+        also_scan_dirs: vec!["custom".into(), "OTHER:boot".into()],
+        ..Rules::default()
+    };
+    // `boot` is only a guess, and named for another volume: left alone.
+    assert_eq!(
+        loaders(&scan(&mut t, &rules, &here())),
+        ["\\EFI\\ubuntu\\grubx64.efi", "\\custom\\tool.efi"]
+    );
+}
+
+#[test]
+fn a_directory_that_was_scanned_already_adds_nothing_twice() {
+    let mut t = Tree::default()
+        .efi("EFI\\ubuntu\\grubx64.efi")
+        .efi("EFI\\Linux\\arch.efi")
+        .efi("EFI\\Microsoft\\Boot\\bootmgfw.efi");
+    let plain = scan(&mut t, &Rules::default(), &here());
+    let rules = Rules {
+        also_scan_dirs: vec![
+            "efi/UBUNTU".into(),
+            "EFI\\Linux".into(),
+            "EFI\\Microsoft\\Boot".into(),
+        ],
+        ..Rules::default()
+    };
+    assert_eq!(loaders(&scan(&mut t, &rules, &here())), loaders(&plain));
+    assert_eq!(plain.len(), 3);
+}
+
+#[test]
+fn kernels_are_found_in_the_usual_btrfs_root_subvolumes() {
+    for dir in ["boot", "@\\boot", "root\\boot", "@root\\boot"] {
+        let path = format!("{dir}\\vmlinuz-linux");
+        let mut t = Tree::default().add(&path, pe(1), 1);
+        assert_eq!(
+            loaders(&scan(&mut t, &Rules::default(), &here())),
+            [format!("\\{path}")]
+        );
+    }
+}
+
+#[test]
+fn derivatives_have_their_own_name_and_icon_then_their_bases() {
+    let kernel = |files: &[(&str, &str)]| {
+        let mut t = Tree::default().add("boot\\vmlinuz-6.1", pe(1), 1);
+        for (path, text) in files {
+            t = t.add(path, text.as_bytes().to_vec(), 0);
+        }
+        let found = scan(&mut t, &Rules::default(), &here()).remove(0);
+        (found.title, found.icons)
+    };
+    let (title, icons) = kernel(&[("etc\\os-release", "ID=pop\nID_LIKE=\"ubuntu debian\"\n")]);
+    assert_eq!(title, "Instance: Linux via Stub - Pop!_OS");
+    assert_eq!(icons, ["os_pop", "os_ubuntu", "os_debian", "os_linux"]);
+    // MX Linux says ID=debian.
+    let (title, icons) = kernel(&[
+        ("etc\\os-release", "ID=debian\n"),
+        ("etc\\mx-version", "MX-23\n"),
+    ]);
+    assert_eq!(title, "Instance: Linux via Stub - MX Linux");
+    assert_eq!(icons, ["os_mx", "os_debian", "os_linux"]);
+    let (title, icons) = kernel(&[("etc\\os-release", "ID=debian\n")]);
+    assert_eq!(title, "Instance: Linux via Stub - Debian");
+    assert_eq!(icons, ["os_debian", "os_linux"]);
+}

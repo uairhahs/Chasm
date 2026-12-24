@@ -212,8 +212,10 @@ pub fn folded_kernel(files: &mut dyn Files, main: &str, other: &str) -> Vec<SubE
 
 /// RefindPlus `ParseReleaseFile`: the distribution named by `ID`,
 /// `DISTRIB_ID`, `NAME` or `ID_LIKE` in `etc\os-release` (or
-/// `usr\lib\os-release`, then `etc\lsb-release`), first letter capitalised.
-pub fn release_name(files: &mut dyn Files) -> Option<String> {
+/// `usr\lib\os-release`, then `etc\lsb-release`), first letter capitalised,
+/// and what it is based on. MX Linux calls itself Debian there; its
+/// `etc\mx-version` tells them apart.
+pub fn release(files: &mut dyn Files) -> Option<Release> {
     let file = [
         "etc\\os-release",
         "usr\\lib\\os-release",
@@ -223,19 +225,42 @@ pub fn release_name(files: &mut dyn Files) -> Option<String> {
     .find_map(|p| files.read(p))?;
     let text = String::from_utf8_lossy(&file);
     let lines: Vec<Vec<String>> = text.lines().map(tokenize).collect();
-    ["ID", "DISTRIB_ID", "NAME", "ID_LIKE"]
+    let value = |key: &str| {
+        lines
+            .iter()
+            .find(|l| l.len() > 1 && l[0].eq_ignore_ascii_case(key))
+            .map(|l| l[1].as_str())
+    };
+    // `ID_LIKE` lists the closest first: "ubuntu debian".
+    let mut like: Vec<String> = value("ID_LIKE")
+        .into_iter()
+        .flat_map(str::split_whitespace)
+        .map(ToOwned::to_owned)
+        .collect();
+    let name = ["ID", "DISTRIB_ID", "NAME"]
         .iter()
-        .find_map(|key| {
-            lines
-                .iter()
-                .find(|l| l.len() > 1 && l[0].eq_ignore_ascii_case(key))
-                .map(|l| {
-                    let mut c = l[1].chars();
-                    c.next().map_or_else(String::new, |f| {
-                        let mut out: String = f.to_uppercase().collect();
-                        out.push_str(c.as_str());
-                        out
-                    })
-                })
-        })
+        .find_map(|key| value(key))
+        .or_else(|| like.first().map(String::as_str))?;
+    if name.eq_ignore_ascii_case("debian") && files.read("etc\\mx-version").is_some() {
+        like.insert(0, "debian".to_owned());
+        return Some(Release {
+            name: "MX".to_owned(),
+            like,
+        });
+    }
+    let mut c = name.chars();
+    let name = c.next().map_or_else(String::new, |f| {
+        let mut out: String = f.to_uppercase().collect();
+        out.push_str(c.as_str());
+        out
+    });
+    Some(Release { name, like })
+}
+
+/// A volume's Linux distribution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub name: String,
+    /// What it is based on (`ID_LIKE`), closest first.
+    pub like: Vec<String>,
 }

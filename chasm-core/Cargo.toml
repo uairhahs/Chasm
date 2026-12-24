@@ -11,7 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-zune-png = { version = "0.5.2", default-features = false }
+zune-png = { version = "0.5.3", default-features = false }
 zune-core = { version = "0.5.1", default-features = false }
 miniz_oxide = { version = "0.9.1", default-features = false, features = [
   "with-alloc",

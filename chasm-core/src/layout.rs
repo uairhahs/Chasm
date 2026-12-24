@@ -28,7 +28,51 @@ pub struct Layout {
     pub text_y: i32,
 }
 
+/// `row_icons_move`, `row_icons_tune` and `row_tools_tune`: where the rows go
+/// instead of the middle of the screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RowOffsets {
+    /// Above 0: the upper third. Below 0: the lower third.
+    pub icons_move: i32,
+    /// Pixels to move both rows up (below 0: down).
+    pub icons_tune: i32,
+    /// Below 0: pixels to move the tools, and the text under them, further
+    /// down. Anything else is no move, as in RefindPlus.
+    pub tools_tune: i32,
+}
+
 impl Layout {
+    /// Move the rows (RefindPlus `ComputeRowPosYIconsEx`, `ComputeToolRowPosY`)
+    /// on a screen `height` pixels high. Unlike RefindPlus, the icon rows
+    /// can't be moved off the screen either: the tiles and two lines of text,
+    /// each `line` pixels high, stay on it.
+    #[must_use]
+    pub fn moved(mut self, height: i32, line: i32, rows: RowOffsets) -> Self {
+        let tile = to_i32(self.big_icon * 9 / 8);
+        let top = height / 2 - tile / 2;
+        let third = match rows.icons_move {
+            0 => 0,
+            1.. => tile / 2 - height / 4,
+            _ => height / 4,
+        };
+        let room = |text_y: i32| (height - text_y - 2 * line).max(0);
+        let by = third
+            .saturating_sub(rows.icons_tune)
+            .clamp(-top.max(0), room(self.text_y));
+        for r in self.entries.iter_mut().chain(&mut self.tools) {
+            r.y += by;
+        }
+        self.text_y += by;
+        if !self.tools.is_empty() && rows.tools_tune < 0 {
+            let by = rows.tools_tune.saturating_neg().min(room(self.text_y));
+            for r in &mut self.tools {
+                r.y += by;
+            }
+            self.text_y += by;
+        }
+        self
+    }
+
     /// Clickable areas for the menu.
     #[must_use]
     pub fn targets(&self) -> Vec<(Rect, Item)> {

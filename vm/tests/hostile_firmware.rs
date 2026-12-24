@@ -71,7 +71,11 @@ fn a_console_that_rejects_writes() {
     // is that Chasm got as far as writing its log, just before starting it.
     vm.wait_exit(Duration::from_secs(30));
     let log = chasm_log(&scratch);
-    assert!(log.contains("chasm 0.2"), "{log}\n{}", vm.serial());
+    assert!(
+        log.contains(concat!("chasm ", env!("CARGO_PKG_VERSION"))),
+        "{log}\n{}",
+        vm.serial()
+    );
     assert!(!vm.serial().contains("[PANIC]"), "{}", vm.serial());
 }
 
