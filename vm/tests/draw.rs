@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use chasm_core::layout::layout;
-use chasm_vm::{Esp, Options, Scratch, Screen, Vm, efi, png_solid};
+use chasm_vm::{Esp, Options, Scratch, Screen, Vm, efi, png_solid, read_from_image};
 
 const BG: [u8; 3] = [21, 18, 23];
 const RED: [u8; 4] = [200, 0, 0, 255];
@@ -84,12 +84,27 @@ fn draws_the_background_colour_and_each_entry_icon_in_its_tile() {
 
 #[test]
 fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
+    one_pointer("draw-pointer", "", false);
+}
+
+/// Whoever looks at the second screen uses the mouse there.
+#[test]
+fn the_pointer_is_on_the_second_screen_too() {
+    one_pointer("draw-pointer-second", "resolution 1024 768\n", true);
+}
+
+/// Move the mouse and count the pointers on the first or the `second`
+/// screen, which shows the first at its own size.
+fn one_pointer(name: &str, top: &str, second: bool) {
     const MAGENTA: [u8; 4] = [255, 0, 255, 255];
-    let scratch = Scratch::new("draw-pointer");
+    let scratch = Scratch::new(name);
     let config = "timeout 0\nenable_mouse\nicons_dir /EFI/icons\nscreen_rgb 21 18 23\nmenuentry A {\n    loader /x.efi\n}\n";
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{config}"))
+        .file(
+            "EFI/BOOT/config.conf",
+            format!("scanfor manual\n{top}{config}"),
+        )
         .file("EFI/icons/mouse.png", png_solid(16, 16, MAGENTA))
         .copy(
             "EFI/BOOT/drivers_x64/UsbMouseDxe.efi",
@@ -100,6 +115,7 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
         &esp,
         Options {
             usb_mouse: true,
+            second_screen: second,
             ..Options::default()
         },
     );
@@ -118,12 +134,19 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
     // Chasm ignores pointer input for its first 300 ms of menu and shows
     // the pointer only after 40 px of movement; on a slow host both moves
     // of a fixed pair can fall in that window. Move until it shows.
+    let shoot = |vm: &mut Vm| {
+        if second {
+            vm.second_screenshot(&scratch)
+        } else {
+            vm.screenshot(&scratch)
+        }
+    };
     let start = std::time::Instant::now();
     let mut step = 40;
     let shown = loop {
         vm.input(&[&rel("x", step), &rel("y", step)]);
         std::thread::sleep(Duration::from_millis(300));
-        if let Some(shot) = vm.screenshot(&scratch)
+        if let Some(shot) = shoot(&mut vm)
             && magenta(&shot) > 0
         {
             break shot;
@@ -134,15 +157,23 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
         );
         step = -step;
     };
-    let size = (
-        i32::try_from(shown.width).unwrap(),
-        i32::try_from(shown.height).unwrap(),
-    );
+    let size = if second {
+        (1024, 768)
+    } else {
+        (
+            i32::try_from(shown.width).unwrap(),
+            i32::try_from(shown.height).unwrap(),
+        )
+    };
     let pointer = (layout(size, 1, 0, None).pointer.pow(2)) as usize;
     // Moving again must leave exactly one pointer: none left behind.
     vm.input(&[&rel("x", -90), &rel("y", -90)]);
-    let shot = screen_until(&mut vm, &scratch, |s| magenta(s) == pointer);
-    assert_eq!(magenta(&shot), pointer);
+    let start = Instant::now();
+    let mut count = 0;
+    while count != pointer && start.elapsed() < Duration::from_secs(20) {
+        count = shoot(&mut vm).map_or(0, |s| magenta(&s));
+    }
+    assert_eq!(count, pointer);
 }
 
 /// Two entries with icons; `bravo_loader` is Bravo's loader, chosen by a
@@ -289,11 +320,38 @@ fn f10_saves_what_is_on_screen_as_a_png() {
 /// A laptop with a dock, or a machine with two graphics cards: someone may
 /// be looking at either screen.
 #[test]
-fn the_menu_is_on_both_screens() {
-    let scratch = Scratch::new("draw-two-screens");
+fn the_menu_is_on_a_smaller_second_screen() {
+    let (first, second) = two_screens("smaller", "");
+    assert!(second.width < first.width, "the copy was not shrunk");
+}
+
+/// The copy is then the first screen's picture, pixel for pixel.
+#[test]
+fn the_menu_is_on_a_bigger_second_screen() {
+    let (first, second) = two_screens("bigger", "resolution 1024 768\n");
+    assert!(second.width > first.width, "the copy has no room");
+    let left = (second.width - first.width) / 2;
+    let top = (second.height - first.height) / 2;
+    for y in 0..first.height {
+        for x in 0..first.width {
+            assert_eq!(
+                second.pixel(x + left, y + top),
+                first.pixel(x, y),
+                "at {x}, {y}"
+            );
+        }
+    }
+}
+
+/// Both screens after the selection moved from Bravo to Alpha.
+fn two_screens(name: &str, config: &str) -> (Screen, Screen) {
+    let scratch = Scratch::new(&format!("draw-two-screens-{name}"));
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{CONFIG}"))
+        .file(
+            "EFI/BOOT/config.conf",
+            format!("scanfor manual\n{config}{CONFIG}"),
+        )
         .copy("EFI/payload/a.efi", &efi("chasm-payload"));
     let options = Options {
         second_screen: true,
@@ -309,7 +367,7 @@ fn the_menu_is_on_both_screens() {
     std::thread::sleep(Duration::from_secs(2));
     let first = vm.screenshot(&scratch).expect("first screen");
     let second = vm.second_screenshot(&scratch).expect("second screen");
-    let shown = |s: &Screen| (s.width, s.height, s.pixel(2, 2) == BG);
+    let shown = |s: &Screen| (s.width, s.height, s.pixel(s.width / 2, s.height / 5) == BG);
     assert!(
         shown(&first).2 && shown(&second).2,
         "first {:?}, second {:?}\n{}",
@@ -317,4 +375,25 @@ fn the_menu_is_on_both_screens() {
         shown(&second),
         vm.serial()
     );
+    // A change shows on both, and the copy is the first screen's picture.
+    vm.key("left");
+    std::thread::sleep(Duration::from_secs(1));
+    let moved = vm.screenshot(&scratch).expect("first screen");
+    let copy = vm.second_screenshot(&scratch).expect("second screen");
+    let changed = (0..moved.height)
+        .flat_map(|y| (0..moved.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| moved.pixel(x, y) != first.pixel(x, y))
+        .count();
+    assert!(changed > 0, "the selection didn't move");
+    assert!(copy.pixel(2, 2) == BG || copy.width > moved.width);
+    let differs = |s: &Screen| {
+        (0..s.height).any(|y| (0..s.width).any(|x| s.pixel(x, y) != second.pixel(x, y)))
+    };
+    assert!(differs(&copy), "the copy didn't change");
+    vm.key("ret");
+    vm.wait_exit(Duration::from_secs(20));
+    let log = read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    eprintln!("{name}: {log}");
+    (moved, copy)
 }

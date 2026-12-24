@@ -125,6 +125,7 @@ fn a_countdown_boot_logs_how_long_the_menu_loop_took() {
         .lines()
         .find(|l| l.starts_with("timing: slowest repaint "))
         .unwrap_or_else(|| panic!("no timing line:\n{log}"));
+    assert!(timing.contains(", after the first "), "{timing}");
     assert!(timing.contains("slowest input poll "), "{timing}");
     assert!(timing.contains("(10 ms wait)"), "{timing}");
     assert!(!timing.contains("(of 0)"), "the menu was painted: {timing}");
