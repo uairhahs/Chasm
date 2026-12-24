@@ -1,0 +1,66 @@
+# Fuzz targets for everything Chasm reads that it didn't write itself. A
+# workspace of its own: it needs a nightly compiler (`nix develop .#fuzz`).
+[workspace]
+
+[package]
+name = "chasm-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1.4.2", features = ["derive"] }
+libfuzzer-sys = "0.4.10"
+chasm-core = { path = "../chasm-core" }
+chasm-snapshots = { path = "../chasm-snapshots" }
+
+[profile.release]
+debug = true
+overflow-checks = true
+debug-assertions = true
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "png"
+path = "fuzz_targets/png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scan"
+path = "fuzz_targets/scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "variables"
+path = "fuzz_targets/variables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshots"
+path = "fuzz_targets/snapshots.rs"
+test = false
+doc = false
+bench = false

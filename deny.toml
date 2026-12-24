@@ -1,0 +1,25 @@
+# cargo deny check: known vulnerabilities, licences that don't fit
+# GPL-3.0-or-later, and crates from anywhere but crates.io.
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "GPL-3.0-or-later",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

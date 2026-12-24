@@ -63,8 +63,11 @@ the code under test.
 
 ## Analysis and checks
 
-- `cargo clippy` (pedantic), `cargo deny`, Miri on `chasm-core`, fuzzing the
-  config parser.
+- `cargo clippy` (pedantic), `cargo deny` (`deny.toml`), and fuzzing of
+  everything Chasm reads that it didn't write itself (`fuzz/`; try
+  `nix develop .#fuzz -c fuzz/run.sh 60`). No Miri: `chasm-core` has no
+  unsafe code, and the PNG library, which has, is fuzzed under
+  AddressSanitizer.
 - rust-anything (github.com/erkamyaman/rust-anything): its record/replay needs
   callable units, which RefindPlus's EDK2-bound C does not offer directly, so
   its approach is applied through the VM: run each scenario on the C Chasm and

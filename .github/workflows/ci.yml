@@ -43,3 +43,18 @@ jobs:
       # flake's pinned vm-qemu (see flake.nix).
       - run: nix shell .#vm-qemu nixpkgs#mtools nixpkgs#uv nixpkgs#sbsigntool -c cargo test -p chasm-vm --no-fail-fast
       - run: nix flake check -L
+
+  fuzz:
+    name: Fuzzing and dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: cachix/install-nix-action@v31
+      - run: nix develop .#fuzz -c cargo deny check
+      # A minute finds what is easy to find; what it found is kept.
+      - run: nix develop .#fuzz -c fuzz/run.sh 60
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts

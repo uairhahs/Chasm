@@ -245,3 +245,14 @@ mod boot_counting {
         assert_eq!(e[0].submenus[0].tries, None);
     }
 }
+
+/// The OS can ask for any pattern; one with many `*` must not take forever.
+#[test]
+fn a_pattern_of_many_stars_is_answered_at_once() {
+    let ids = [("a".repeat(200), Item::Entry(0))];
+    assert_eq!(bli::find(&ids, &("*a".repeat(60) + "b")), None);
+    assert_eq!(
+        bli::find(&ids, &("*a".repeat(60) + "*")),
+        Some(Item::Entry(0))
+    );
+}

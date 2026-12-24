@@ -53,3 +53,10 @@ fn the_text_line_sits_below_the_tools_row_or_in_its_place() {
     assert_eq!(layout((1920, 1080), 2, 0, None).text_y, 628);
     assert_eq!(layout((1920, 1080), 2, 3, None).text_y, 628 + 64 + 16);
 }
+
+/// A slip in the config must not ask for a pointer bigger than memory.
+#[test]
+fn a_huge_mouse_size_is_cut_to_512() {
+    assert_eq!(layout((1920, 1080), 1, 0, Some(u32::MAX)).pointer, 512);
+    assert_eq!(layout((6400, 4000), 1, 0, Some(u32::MAX)).pointer, 2048);
+}
