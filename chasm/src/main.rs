@@ -11,6 +11,7 @@ mod console;
 mod disks;
 mod files;
 mod firmware_boot;
+mod hardware;
 mod loader_interface;
 mod panic;
 mod pci;
@@ -347,12 +348,7 @@ fn countdown_label(config: &Config) -> &'static str {
 /// The About screen's lines for a screen of `size`, with this machine's
 /// firmware.
 fn about_text(size: (u32, u32)) -> Vec<String> {
-    let firmware = format!(
-        "{} {}.{:02}",
-        system::firmware_vendor(),
-        system::firmware_revision() >> 16,
-        system::firmware_revision() & 0xffff
-    );
+    let firmware = hardware::firmware();
     let uefi = format!("{}", system::uefi_revision());
     builtin::about_lines(env!("CARGO_PKG_VERSION"), &firmware, &uefi, size)
 }
@@ -582,6 +578,9 @@ fn diagnostics(
     use core::fmt::Write;
     let mut out = String::new();
     let _ = writeln!(out, "chasm {}", env!("CARGO_PKG_VERSION"));
+    for line in hardware::report() {
+        let _ = writeln!(out, "{line}");
+    }
     match display {
         Some(d) => {
             let (w, h) = d.size();
@@ -595,6 +594,7 @@ fn diagnostics(
                 d.modes,
                 d.mirrored()
             );
+            let _ = writeln!(out, "modes: {}", d.sizes);
             let _ = writeln!(out, "blits {}, failed {}{last}", d.blits, d.failed);
         }
         None => out.push_str("no graphics output\n"),

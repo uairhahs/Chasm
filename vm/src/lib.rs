@@ -625,6 +625,9 @@ impl Vm {
         } else {
             options.memory
         };
+        // Numbers that must never get into a log.
+        cmd.args(["-smbios", "type=1,serial=SERIAL-NUMBER"])
+            .args(["-uuid", "5ec2e700-0000-4000-8000-000000000001"]);
         cmd.args(["-accel", "kvm", "-display", "none", "-m"])
             .arg(memory.to_string())
             // Before the disks, which may be on it.
