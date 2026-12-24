@@ -179,6 +179,24 @@ fn a_screen_that_hangs() {
         vm.serial()
     );
     drop(vm);
+
+    // The simple graphics of a safe start hang on this screen as well, but
+    // get only a minute (2 s here).
+    let mut vm = Vm::reboot(&scratch, options);
+    let began = std::time::Instant::now();
+    assert!(
+        vm.wait_exit(Duration::from_secs(20)),
+        "left hanging:\n{}",
+        vm.serial()
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(9),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!vm.serial().contains("> Bravo"), "{}", vm.serial());
+    drop(vm);
+
     let mut vm = Vm::reboot(&scratch, options);
     boots_the_default(&mut vm);
     assert!(vm.serial().contains("> Bravo"), "{}", vm.serial());
@@ -214,4 +232,41 @@ fn a_console_without_keys() {
     vm.wait_exit(Duration::from_secs(10));
     let log = chasm_log(&scratch);
     assert!(log.contains("the console gave no keys"), "{log}");
+}
+
+/// Seen on a laptop: text took so long to draw that the keys pressed
+/// meanwhile queued up, and the menu looked dead for a minute.
+#[test]
+fn a_console_that_is_slow_keeps_up_with_the_keys() {
+    let scratch = Scratch::new("hostile-console-slow");
+    let entries: Vec<String> = (0..12)
+        .map(|i| format!("menuentry Entry{i:02} {{\n loader /EFI/payload/a.efi\n}}\n"))
+        .collect();
+    let esp = esp(
+        Some("console-slow"),
+        &format!("timeout 0\n{}", entries.concat()),
+    );
+    let options = Options {
+        no_graphics: true,
+        ..Options::default()
+    };
+    let mut vm = Vm::boot(&scratch, &esp, options);
+    let shows = |vm: &Vm, what: &str, seconds: u64| {
+        let until = std::time::Instant::now() + Duration::from_secs(seconds);
+        while std::time::Instant::now() < until && !vm.serial().contains(what) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        vm.serial().contains(what)
+    };
+    assert!(shows(&vm, "Enter: start", 40), "{}", vm.serial());
+    std::thread::sleep(Duration::from_millis(500));
+    vm.key("home");
+    assert!(shows(&vm, "> Entry00", 3), "{}", vm.serial());
+    std::thread::sleep(Duration::from_secs(1));
+    for _ in 0..11 {
+        vm.key("down");
+        // The virtual keyboard holds only a few keys.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(shows(&vm, "> Entry11", 3), "{}", vm.serial());
 }

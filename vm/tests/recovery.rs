@@ -152,8 +152,8 @@ fn shows(vm: &Vm, what: &str) -> bool {
     false
 }
 
-fn safe_start_after(stage: &str, scratch: &Scratch) -> Vm {
-    let marker = format!("1 {stage}").into_bytes();
+fn start_after(marker: &str, scratch: &Scratch) -> Vm {
+    let marker = marker.as_bytes().to_vec();
     preset_guid_vars(scratch, false, &[(CHASM, "ChasmStarting", marker)]);
     let esp = esp("timeout 0\nshowtools about, reboot").copy(
         "EFI/BOOT/drivers_x64/a-fast-watchdog.efi",
@@ -163,9 +163,9 @@ fn safe_start_after(stage: &str, scratch: &Scratch) -> Vm {
 }
 
 #[test]
-fn a_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
+fn a_safe_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
     let scratch = Scratch::new("recovery-text");
-    let mut vm = safe_start_after("screen", &scratch);
+    let mut vm = start_after("2 screen", &scratch);
     assert!(shows(&vm, "> Alpha"), "{}", vm.serial());
     assert!(vm.serial().contains("  Bravo"), "{}", vm.serial());
     assert!(vm.serial().contains("loaded driver"), "{}", vm.serial());
@@ -199,20 +199,23 @@ fn a_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
     );
 }
 
+/// A cut in the power or a bug can stop a start at any stage. None of them
+/// says that the screen can't be used.
 #[test]
-fn a_start_that_stopped_in_the_theme_keeps_the_graphical_menu() {
-    let scratch = Scratch::new("recovery-theme");
-    let mut vm = safe_start_after("theme", &scratch);
-    assert!(vm.wait_for(MENU, BOOT).is_some(), "{}", vm.serial());
-    std::thread::sleep(Duration::from_secs(1));
-    vm.key("ret");
-    boots_alpha(&mut vm);
-    assert!(!vm.serial().contains("> Alpha"), "{}", vm.serial());
-    let log = log(&scratch);
-    assert!(
-        log.contains("blits ") && !log.contains("no graphics output"),
-        "{log}"
-    );
+fn a_safe_start_has_a_graphical_menu() {
+    for stage in ["theme", "screen", "files"] {
+        let scratch = Scratch::new(&format!("recovery-graphical-{stage}"));
+        let mut vm = start_after(&format!("1 {stage}"), &scratch);
+        assert!(vm.wait_for(MENU, BOOT).is_some(), "{}", vm.serial());
+        std::thread::sleep(Duration::from_secs(1));
+        vm.key("ret");
+        boots_alpha(&mut vm);
+        assert!(!vm.serial().contains("> Alpha"), "{}", vm.serial());
+        let log = log(&scratch);
+        assert!(!log.contains("no graphics output"), "{log}");
+        assert!(log.contains("blits ") && log.contains("failed 0"), "{log}");
+        assert!(log.contains("safe start: "), "{log}");
+    }
 }
 
 #[test]

@@ -39,13 +39,20 @@ fn a_marker_that_makes_no_sense_is_ignored() {
 
 const ALL: Display = Display {
     graphics: true,
+    set_mode: true,
     theme: true,
     pointers: true,
 };
-const TEXT: Display = Display {
-    graphics: false,
+/// The screen as the firmware left it, with Chasm's own look and only keys.
+const SIMPLE: Display = Display {
+    graphics: true,
+    set_mode: false,
     theme: false,
     pointers: false,
+};
+const TEXT: Display = Display {
+    graphics: false,
+    ..SIMPLE
 };
 
 fn left_out(marker: &str) -> (Drivers, Display) {
@@ -59,7 +66,7 @@ fn a_safe_start_leaves_out_only_what_the_last_one_stopped_in() {
     let driver = Drivers::Except("ext4 x64.efi".into());
     assert_eq!(left_out("1 driver ext4 x64.efi"), (driver, ALL));
     for stage in ["1 screen", "1 menu"] {
-        assert_eq!(left_out(stage), (Drivers::All, TEXT), "{stage}");
+        assert_eq!(left_out(stage), (Drivers::All, SIMPLE), "{stage}");
     }
     // The screen itself worked: Chasm's own look, or no pointer, will do.
     let plain = Display {
@@ -85,7 +92,7 @@ fn a_safe_start_leaves_out_everything_when_the_cause_is_unknown() {
         "1 ",
         "1 new stage",
     ] {
-        assert_eq!(left_out(stage), (Drivers::None, TEXT), "{stage}");
+        assert_eq!(left_out(stage), (Drivers::None, SIMPLE), "{stage}");
     }
 }
 
@@ -139,4 +146,19 @@ fn a_damaged_record_of_bad_drivers_is_ignored() {
     let bad = BadDrivers::parse("x\n2 a b c.efi\n\n2 10\n2 10 7 good.efi\n");
     assert!(bad.contains(&file("good.efi", 10)));
     assert_eq!(bad.encode(), "2 10 7 good.efi\n");
+}
+
+/// Text is for a screen that stopped Chasm twice: the second time with as
+/// little as a graphical menu needs.
+#[test]
+fn a_screen_that_stops_the_safe_start_too_gets_text_then_the_firmware() {
+    for stage in ["2 screen", "2 menu"] {
+        let plan = plan(Some(stage.as_bytes()));
+        assert_eq!(plan.start, Start::Safe, "{stage}");
+        assert_eq!((plan.attempt, plan.display), (3, TEXT), "{stage}");
+    }
+    assert_eq!(plan(Some(b"3 menu")).start, Start::HandBack);
+    assert_eq!(plan(Some(b"1 screen")).attempt, 2);
+    assert_eq!(plan(None).attempt, 1);
+    assert_eq!(plan(Some(b"3 menu")).attempt, 0);
 }

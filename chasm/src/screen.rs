@@ -101,7 +101,8 @@ pub struct Screen {
 impl Screen {
     /// The first graphics output, opened exclusively (this detaches the
     /// firmware's text console from it; serial output is unaffected).
-    pub fn open(resolution: Option<Resolution>) -> Option<Self> {
+    /// The mode stays as it is without `set_mode`.
+    pub fn open(resolution: Option<Resolution>, set_mode: bool) -> Option<Self> {
         let outputs = boot::locate_handle_buffer(boot::SearchType::ByProtocol(
             &<GraphicsOutput as uefi::Identify>::GUID,
         ))
@@ -118,7 +119,8 @@ impl Screen {
                 Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?))
             })
             .collect();
-        if let Some(mode) = pick_mode(&sizes, resolution).map(|i| &modes[i])
+        if set_mode
+            && let Some(mode) = pick_mode(&sizes, resolution).map(|i| &modes[i])
             && mode.info().resolution() != gop.current_mode_info().resolution()
         {
             let _ = gop.set_mode(mode);

@@ -38,6 +38,7 @@ fn main() -> Status {
     unsafe {
         match fault.as_str() {
             "console-fails" => console_fails(),
+            "console-slow" => console_slow(),
             "keyboard-dead" => keyboard_dead(),
             "blits-fail" => graphics(|gop| (*gop).blt = blt_fails),
             "blits-hang" => graphics(|gop| {
@@ -97,6 +98,26 @@ unsafe fn each<P>(guid: &'static Guid, mut change: impl FnMut(*mut P)) {
 type OutputString =
     unsafe extern "efiapi" fn(*mut SimpleTextOutputProtocol, *const Char16) -> Status;
 static OUTPUT: AtomicUsize = AtomicUsize::new(0);
+
+/// Every write takes 0.3 s, as on a laptop with a 3200x2000 panel or worse.
+unsafe fn console_slow() {
+    unsafe extern "efiapi" fn slow(
+        this: *mut SimpleTextOutputProtocol,
+        text: *const Char16,
+    ) -> Status {
+        boot::stall(core::time::Duration::from_millis(300));
+        unsafe {
+            let original: OutputString = core::mem::transmute(OUTPUT.load(Ordering::SeqCst));
+            original(this, text)
+        }
+    }
+    unsafe {
+        let table = uefi::table::system_table_raw().expect("a system table");
+        let stdout = (*table.as_ptr()).stdout;
+        OUTPUT.store((*stdout).output_string as usize, Ordering::SeqCst);
+        (*stdout).output_string = slow;
+    }
+}
 
 unsafe fn console_fails() {
     if let Some(table) = uefi::table::system_table_raw() {

@@ -281,6 +281,9 @@ fn show_menu(
         let mut events = Vec::new();
         let began = ticks();
         read_keys(fs, dir, display.as_mut(), &mut keys, &mut events);
+        if display.is_none() {
+            read_waiting_keys(fs, dir, &mut keys, &mut events);
+        }
         mice.poll(&mut events);
         touch.poll(&mut events);
         keys.timing.polled(began);
@@ -392,6 +395,17 @@ fn tool_screen(
         if events.iter().any(|e| close.on(e)) {
             return;
         }
+    }
+}
+
+/// After a first key, read those that wait behind it as well. Text can be
+/// slow to draw, and the menu then goes straight to where the keys lead.
+fn read_waiting_keys(fs: &mut Files, dir: &str, keys: &mut KeyLog, events: &mut Vec<Event>) {
+    const MOST: usize = 32;
+    let mut before = 0;
+    while events.len() > before && events.len() < MOST {
+        before = events.len();
+        read_keys(fs, dir, None, keys, events);
     }
 }
 
@@ -630,6 +644,9 @@ fn diagnostics(
     if let Some(line) = keys.timing.line(keys.polls) {
         let _ = writeln!(out, "{line}");
     }
+    if let Some(line) = &keys.text {
+        let _ = writeln!(out, "{line}");
+    }
     for note in &keys.notes {
         let _ = writeln!(out, "note: {note}");
     }
@@ -739,6 +756,8 @@ struct KeyLog {
     notes: Vec<String>,
     /// How long the menu loop's steps took.
     timing: Timing,
+    /// The same for each kind of call that draws text.
+    text: Option<String>,
 }
 
 impl KeyLog {
@@ -941,7 +960,11 @@ impl Painter {
     ) -> bool {
         let Some(shown) = display else {
             menu.as_list();
+            watchdog::patient();
+            let began = ticks();
             self.text.menu(menu, look);
+            keys.timing.painted(began);
+            keys.text = Some(self.text.timing());
             recovery::finished();
             clock::shown();
             return false;
@@ -1262,7 +1285,10 @@ fn open_screen(config: &Config) -> Option<screen::Screen> {
     system::with_stdout(|out| {
         let _ = out.enable_cursor(false);
     });
-    screen::Screen::open(config.resolution)
+    if recovery::safe() {
+        watchdog::hurry();
+    }
+    screen::Screen::open(config.resolution, recovery::set_mode())
 }
 
 /// The serial line the VM tests wait for.

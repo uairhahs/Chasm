@@ -14,6 +14,7 @@ use chasm_core::textmenu::{Block, Page, changed, layout};
 use uefi::proto::console::text::{Color, Output};
 use uefi::system;
 
+use crate::clock;
 use crate::console::{Lenient, println};
 use crate::{Look, recovery};
 
@@ -23,6 +24,26 @@ pub struct TextMenu {
     shown: Option<Block>,
     /// Why the last choice didn't start.
     error: Option<String>,
+    spent: Spent,
+}
+
+/// Microseconds spent in each kind of call to the console, and how many
+/// lines were written.
+#[derive(Default)]
+struct Spent {
+    clear: u64,
+    place: u64,
+    colour: u64,
+    write: u64,
+    lines: u32,
+}
+
+/// Do `call`, adding the time it takes to `spent`.
+fn timed<T>(spent: &mut u64, call: impl FnOnce() -> T) -> T {
+    let began = clock::ticks();
+    let result = call();
+    *spent += clock::us_since(began).unwrap_or(0);
+    result
 }
 
 impl TextMenu {
@@ -75,6 +96,24 @@ impl TextMenu {
         self.error = error;
     }
 
+    /// The line for `chasm.log` on what drawing cost.
+    pub fn timing(&self) -> String {
+        let Spent {
+            clear,
+            place,
+            colour,
+            write,
+            lines,
+        } = self.spent;
+        format!(
+            "text: {lines} lines; clearing took {}, placing {}, colours {}, writing {}",
+            clock::ms(clear),
+            clock::ms(place),
+            clock::ms(colour),
+            clock::ms(write)
+        )
+    }
+
     /// A page to read, until a key closes it.
     pub fn read(&mut self, title: &str, lines: &[String]) {
         let rows: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -124,7 +163,7 @@ impl TextMenu {
             if lines.as_ref().is_some_and(Vec::is_empty) {
                 return;
             }
-            if !draw(out, &block, lines) {
+            if !draw(out, &block, lines, &mut self.spent) {
                 plain = Some(block.clone());
             }
             self.shown = Some(block);
@@ -137,24 +176,29 @@ impl TextMenu {
 
 /// Write `lines` of `block` (all of them on a cleared console for `None`).
 /// `false` if the console can't place text.
-fn draw(out: &mut Output, block: &Block, lines: Option<Vec<usize>>) -> bool {
+fn draw(out: &mut Output, block: &Block, lines: Option<Vec<usize>>, spent: &mut Spent) -> bool {
     let lines = lines.unwrap_or_else(|| {
         let _ = out.enable_cursor(false);
         let _ = out.set_color(Color::LightGray, Color::Black);
-        let _ = out.clear();
+        let _ = timed(&mut spent.clear, || out.clear());
         (0..block.lines.len()).collect()
     });
     for i in lines {
         let line = &block.lines[i];
-        if out.set_cursor_position(block.left, block.top + i).is_err() {
+        let at = (block.left, block.top + i);
+        if timed(&mut spent.place, || out.set_cursor_position(at.0, at.1)).is_err() {
             return false;
         }
-        let _ = if line.selected {
-            out.set_color(Color::Black, Color::LightGray)
+        let (front, back) = if line.selected {
+            (Color::Black, Color::LightGray)
         } else {
-            out.set_color(Color::LightGray, Color::Black)
+            (Color::LightGray, Color::Black)
         };
-        let _ = Lenient(&mut *out).write_str(&line.text);
+        let _ = timed(&mut spent.colour, || out.set_color(front, back));
+        let _ = timed(&mut spent.write, || {
+            Lenient(&mut *out).write_str(&line.text)
+        });
+        spent.lines += 1;
     }
     let _ = out.set_color(Color::LightGray, Color::Black);
     true
