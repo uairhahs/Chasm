@@ -1,5 +1,7 @@
 //! The firmware's graphics output: images blitted to screen positions.
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use chasm_core::config::Resolution;
@@ -80,6 +82,8 @@ pub struct Screen {
     pub outputs: usize,
     /// Modes the one used offers.
     pub modes: usize,
+    /// Their sizes, for the log.
+    pub sizes: String,
     /// Blits sent, and how many the firmware refused.
     pub blits: u64,
     pub failed: u64,
@@ -119,6 +123,12 @@ impl Screen {
             mirrors: mirrors(handle),
             outputs,
             modes: modes.len(),
+            sizes: sizes
+                .iter()
+                .flatten()
+                .map(|(w, h)| format!("{w}x{h}"))
+                .collect::<Vec<_>>()
+                .join(" "),
             blits: 0,
             failed: 0,
             last_error: None,

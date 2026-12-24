@@ -1,11 +1,11 @@
-//! What firmware variables and Chasm's own state files hold: any firmware,
+//! What firmware variables, SMBIOS tables and Chasm's own state files hold: any firmware,
 //! OS or full disk may have written them.
 #![no_main]
 
-use chasm_core::bli;
 use chasm_core::bootnext::{self, LoadOption};
 use chasm_core::menu::previous_boot;
 use chasm_core::recovery::{self, BadDrivers};
+use chasm_core::{bli, smbios};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
@@ -20,6 +20,8 @@ fuzz_target!(|bytes: &[u8]| {
     );
     let _ = bootnext::free_number(&order);
     let _ = bli::decode(bytes);
+    let _ = smbios::table(bytes);
+    let _ = smbios::machine(bytes);
     let _ = previous_boot::decode(bytes);
     let _ = recovery::plan(Some(bytes));
     let _ = recovery::stage(bytes);
