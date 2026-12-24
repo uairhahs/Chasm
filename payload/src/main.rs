@@ -1,6 +1,9 @@
 //! Test payload for chasm's VM tests: prints the path it was loaded from on
-//! the console (which OVMF mirrors to the serial port) and powers off;
-//! one whose path contains "slow" waits 10 s first. The path and options
+//! the console (which OVMF mirrors to the serial port) and powers off; one
+//! with "returns" in its path returns instead;
+//! one whose path contains "slow" waits 10 s first, and one with "hang"
+//! in its path, or a `\chasm-payload.hang` file on its volume, never gets
+//! that far. The path and options
 //! also go to `\chasm-payload.log` on its own volume, for firmware with no
 //! serial console (OpenDuet on a BIOS machine).
 #![no_std]
@@ -63,9 +66,18 @@ fn main() -> Status {
         println!("chasm-payload pcrs: {pcrs}");
         print_event_log();
     }
+    if path.as_deref().is_some_and(|p| p.contains("returns")) {
+        return Status::ABORTED;
+    }
     // A "slow" loader keeps the screen as chasm left it, for screenshots.
     if path.as_deref().is_some_and(|p| p.contains("slow")) {
         boot::stall(core::time::Duration::from_secs(10));
+    }
+    if path.as_deref().is_some_and(|p| p.contains("hang")) || told_to_hang() {
+        println!("chasm-payload hangs");
+        loop {
+            boot::stall(core::time::Duration::from_secs(1));
+        }
     }
     runtime::reset(ResetType::SHUTDOWN, Status::SUCCESS, None);
     Status::SUCCESS
@@ -100,33 +112,35 @@ fn file_path(bytes: &[u8]) -> alloc::string::String {
     path
 }
 
+/// The volume the payload was loaded from, opened exclusively: a loader may
+/// do that, so Chasm must not be in the way.
+fn own_volume() -> Option<boot::ScopedProtocol<uefi::proto::media::fs::SimpleFileSystem>> {
+    let device = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
+        .ok()
+        .and_then(|image| image.device())?;
+    boot::open_protocol_exclusive(device).ok()
+}
+
+/// Whether a test put `\chasm-payload.hang` on the payload's volume.
+fn told_to_hang() -> bool {
+    use uefi::proto::media::file::{File, FileAttribute, FileMode};
+    own_volume()
+        .and_then(|mut fs| fs.open_volume().ok())
+        .is_some_and(|mut root| {
+            root.open(
+                cstr16!("\\chasm-payload.hang"),
+                FileMode::Read,
+                FileAttribute::empty(),
+            )
+            .is_ok()
+        })
+}
+
 /// Write `text` to `\chasm-payload.log` on the volume the payload was
 /// loaded from; nothing if that volume can't be written.
-///
-/// The volume is opened as Linux's EFI stub and GRUB open theirs, not
-/// exclusively: Chasm holds its own volume open exclusively while it runs.
-#[allow(unsafe_code)]
 fn write_log(text: &str) {
     use uefi::proto::media::file::{File, FileAttribute, FileMode};
-    use uefi::proto::media::fs::SimpleFileSystem;
-    let Some(device) = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
-        .ok()
-        .and_then(|image| image.device())
-    else {
-        return;
-    };
-    // SAFETY: GetProtocol doesn't stop the owner from closing the protocol,
-    // but nothing does while the payload runs, and it ends in a reset.
-    let Ok(mut fs) = (unsafe {
-        boot::open_protocol::<SimpleFileSystem>(
-            boot::OpenProtocolParams {
-                handle: device,
-                agent: boot::image_handle(),
-                controller: None,
-            },
-            boot::OpenProtocolAttributes::GetProtocol,
-        )
-    }) else {
+    let Some(mut fs) = own_volume() else {
         return;
     };
     let Ok(mut root) = fs.open_volume() else {

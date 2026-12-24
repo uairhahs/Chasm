@@ -8,6 +8,8 @@ use crate::menu::{Item, Rect};
 const BIG_ICON: u32 = 128;
 const SMALL_ICON: u32 = 48;
 const POINTER: u32 = 16;
+/// The biggest `mouse_size`, before scaling.
+const MAX_POINTER: u32 = 512;
 const TILE_XSPACING: i32 = 8;
 const TILE_YSPACING: i32 = 16;
 
@@ -59,7 +61,7 @@ pub fn layout(screen: (i32, i32), entries: usize, tools: usize, mouse_size: Opti
         tools: row(screen.0, row1_y, small_tile, tools),
         big_icon,
         small_icon,
-        pointer: scale(mouse_size.unwrap_or(POINTER)),
+        pointer: scale(mouse_size.unwrap_or(POINTER).min(MAX_POINTER)),
         text_y: if tools == 0 {
             row1_y
         } else {

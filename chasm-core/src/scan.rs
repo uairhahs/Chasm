@@ -28,13 +28,9 @@ pub trait Files {
     fn list(&mut self, dir: &str) -> Vec<FileEntry>;
     /// The whole file.
     fn read(&mut self, path: &str) -> Option<Vec<u8>>;
-    /// The first `len` bytes (to check a program's header).
-    fn head(&mut self, path: &str, len: usize) -> Option<Vec<u8>> {
-        self.read(path).map(|mut b| {
-            b.truncate(len);
-            b
-        })
-    }
+    /// The first `len` bytes (to check a program's header), without reading
+    /// the rest: an initrd named `.efi` can be 45 MB.
+    fn head(&mut self, path: &str, len: usize) -> Option<Vec<u8>>;
 }
 
 /// The user's scanning settings, added to RefindPlus's built-in lists.
@@ -448,6 +444,16 @@ impl Scanner<'_> {
             .any(|e| !e.dir && e.name.eq_ignore_ascii_case(name))
     }
 
+    /// The size of the file at `path`, as its directory lists it.
+    fn size(&mut self, path: &str) -> Option<u64> {
+        let (dir, name) = path.rsplit_once('\\').unwrap_or(("", path));
+        let entries = self.files.list(dir);
+        let file = entries
+            .iter()
+            .find(|e| !e.dir && e.name.eq_ignore_ascii_case(name))?;
+        Some(file.size)
+    }
+
     /// RefindPlus `IsValidLoader`: a PE image for x64.
     fn valid_loader(&mut self, path: &str) -> bool {
         self.files.head(path, 4096).is_some_and(|b| is_x64_pe(&b))
@@ -460,6 +466,10 @@ impl Scanner<'_> {
             return;
         }
         let fallback = join(FALLBACK_DIR, FALLBACK_NAME);
+        // Reading both is slow, and pointless if their sizes differ.
+        if self.size(path) != self.size(&fallback) {
+            return;
+        }
         if let (Some(a), Some(b)) = (self.files.read(path), self.files.read(&fallback))
             && a == b
         {
@@ -846,5 +856,7 @@ fn in_list(name: &str, list: &[&str]) -> bool {
 
 /// `name` (already lower-case) ends with `suffix`.
 fn has_suffix(name: &str, suffix: &str) -> bool {
+    // As bytes: cutting the text could cut a character in two.
+    let (name, suffix) = (name.as_bytes(), suffix.as_bytes());
     name.len() >= suffix.len() && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
 }

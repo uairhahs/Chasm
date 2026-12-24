@@ -51,7 +51,7 @@ pub fn list() -> Vec<Disk> {
 }
 
 pub fn part_guid(handle: Handle) -> Option<String> {
-    let path = boot::open_protocol_exclusive::<DevicePath>(handle).ok()?;
+    let path = crate::shared::open::<DevicePath>(handle).ok()?;
     path.node_iter().find_map(|node| match node.as_enum() {
         Ok(DevicePathNodeEnum::MediaHardDrive(hd)) => match hd.partition_signature() {
             PartitionSignature::Guid(g) => Some(g.to_string()),
@@ -62,7 +62,7 @@ pub fn part_guid(handle: Handle) -> Option<String> {
 }
 
 fn fs_label(handle: Handle) -> Option<String> {
-    let mut fs = boot::open_protocol_exclusive::<SimpleFileSystem>(handle).ok()?;
+    let mut fs = crate::shared::open::<SimpleFileSystem>(handle).ok()?;
     let mut root = fs.open_volume().ok()?;
     let label = root.get_boxed_info::<FileSystemVolumeLabel>().ok()?;
     let label = label.volume_label().to_string();
@@ -70,7 +70,7 @@ fn fs_label(handle: Handle) -> Option<String> {
 }
 
 fn part_name(handle: Handle) -> Option<String> {
-    let info = boot::open_protocol_exclusive::<PartitionInfo>(handle).ok()?;
+    let info = crate::shared::open::<PartitionInfo>(handle).ok()?;
     let entry = info.gpt_partition_entry()?;
     // A copy: the GPT entry is packed, so its fields cannot be borrowed.
     let raw = entry.partition_name;
@@ -85,7 +85,7 @@ fn part_name(handle: Handle) -> Option<String> {
 /// the block size needs a `BlockIO` open that would not detach drivers.
 fn kind(handle: Handle) -> Kind {
     use uefi::proto::device_path::{DeviceSubType, DeviceType};
-    let Ok(path) = boot::open_protocol_exclusive::<DevicePath>(handle) else {
+    let Ok(path) = crate::shared::open::<DevicePath>(handle) else {
         return Kind::Internal;
     };
     let mut kind = Kind::Internal;
@@ -112,7 +112,7 @@ fn kind(handle: Handle) -> Kind {
 /// The GPT partition type is the EFI System Partition's.
 fn esp(handle: Handle) -> bool {
     const ESP: uefi::Guid = uefi::guid!("c12a7328-f81f-11d2-ba4b-00a0c93ec93b");
-    boot::open_protocol_exclusive::<PartitionInfo>(handle)
+    crate::shared::open::<PartitionInfo>(handle)
         .ok()
         .and_then(|info| info.gpt_partition_entry().map(|e| e.partition_type_guid.0))
         .is_some_and(|g| g == ESP)

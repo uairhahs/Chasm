@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use chasm_core::builtin;
 use chasm_core::config::{BannerScale, Config, MenuEntry, Tool};
 use chasm_core::layout::Layout;
+use chasm_core::recovery::SAFE_TITLE;
 use chasm_core::render::{Image, Theme};
 
 /// Everything the menu draws, ready for `render`.
@@ -61,6 +62,7 @@ pub fn load(
     let builtin_banner = theme_banner.is_none() && config.screen_rgb.is_none();
     let (banner, banner_fill) = banner(config, theme_banner, screen, layout);
     let theme = Theme {
+        title: crate::recovery::safe().then_some(SAFE_TITLE),
         screen_rgb,
         banner,
         banner_fill,

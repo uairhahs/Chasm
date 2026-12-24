@@ -576,3 +576,32 @@ fn once_awake_every_movement_counts() {
     assert_eq!(m.handle(report(1, 0, false)), Outcome::Redraw);
     assert_eq!(m.pointer(), (551, 300));
 }
+
+/// The text menu shows entries and tools as one list, so the arrow keys go
+/// through it row by row, not from the entries' row to the tools' row.
+#[test]
+fn as_a_list_the_arrow_keys_go_row_by_row() {
+    let mut menu = menu(0);
+    let entries = targets()
+        .iter()
+        .filter(|(_, i)| matches!(i, Item::Entry(_)))
+        .count();
+    let tools = targets().len() - entries;
+    let all: Vec<Item> = (0..entries)
+        .map(Item::Entry)
+        .chain((0..tools).map(Item::Tool))
+        .collect();
+    menu.as_list();
+    for item in &all[1..] {
+        menu.handle(Event::Key(Key::Down));
+        assert_eq!(menu.selected(), *item);
+    }
+    menu.handle(Event::Key(Key::Down));
+    assert_eq!(menu.selected(), all[all.len() - 1]);
+    for item in all.iter().rev().skip(1) {
+        menu.handle(Event::Key(Key::Up));
+        assert_eq!(menu.selected(), *item);
+    }
+    menu.handle(Event::Key(Key::Up));
+    assert_eq!(menu.selected(), all[0]);
+}

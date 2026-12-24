@@ -31,9 +31,31 @@
       packages.${system} = rec {
         chasm = pkgs.callPackage ./nix/package.nix { };
         bios = import ./nix/bios.nix { inherit pkgs; };
+        usb-image = pkgs.callPackage ./nix/usb-image.nix { inherit chasm; };
         shim-fedora = import ./nix/shim-fedora.nix { inherit pkgs; };
         vm-qemu = nixpkgs-qemu.legacyPackages.${system}.qemu;
+        # For its ext4 driver (vm/tests/filesystem_driver.rs); newer nixpkgs
+        # no longer has it.
+        vm-refind = nixpkgs-qemu.legacyPackages.${system}.refind;
+        # Firmware a few years older and newer than the pinned QEMU's own
+        # (vm/tests/hardware.rs): edk2 from May 2022, and nixpkgs' current.
+        vm-firmware-old =
+          (import (builtins.fetchTarball {
+            url = "https://github.com/NixOS/nixpkgs/archive/ea4c80b39be4c09702b0cb3b42eab59e2ba4f24b.tar.gz";
+            sha256 = "1xi53rlslcprybsvrmipm69ypd3g3hr7wkxvzc73ag8296yclyll";
+          }) { inherit system; }).OVMF.fd;
+        vm-firmware-new = pkgs.OVMF.fd;
         default = chasm;
+      };
+
+      # `nix develop .#fuzz`: a nightly compiler (fixed by flake.lock) for
+      # cargo-fuzz, and cargo-deny; everything else builds with rust-toolchain.toml's.
+      devShells.${system}.fuzz = pkgs.mkShell {
+        packages = [
+          (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.minimal))
+          pkgs.cargo-fuzz
+          pkgs.cargo-deny
+        ];
       };
 
       nixosModules = rec {

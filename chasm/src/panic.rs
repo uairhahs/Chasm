@@ -1,7 +1,9 @@
 //! Chasm's panic handler, in place of the `uefi` crate's. Like that one it
-//! prints `[PANIC]`, waits 10 s and powers off; first it saves the message
-//! in the non-volatile `ChasmPanic` variable, which the next start writes
-//! to `chasm.log` and removes. Real firmware (a 2019 AMI desktop) powered
+//! prints `[PANIC]` and waits 10 s; then it resets the machine for a safe
+//! start (see [`crate::recovery`]), or powers off if it could not leave word
+//! for one, as it might then panic forever. First it saves the message in
+//! the non-volatile `ChasmPanic` variable, which the next start writes to
+//! `chasm.log` and removes. Real firmware (a 2019 AMI desktop) powered
 //! off after a panic whose text never reached the screen.
 //!
 //! [`stage`] marks what Chasm was doing, so a panic inside the `uefi` crate
@@ -27,11 +29,13 @@ static STAGE: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 static STAGE_LEN: AtomicUsize = AtomicUsize::new(0);
 static PANICKING: AtomicUsize = AtomicUsize::new(0);
 
-/// Record that Chasm is now doing `name`.
+/// Record that Chasm is now doing `name`, for a panic and for the timings
+/// in `chasm.log`.
 pub fn stage(name: &'static str) {
     STAGE_LEN.store(0, Ordering::SeqCst);
     STAGE.store(name.as_ptr().cast_mut(), Ordering::SeqCst);
     STAGE_LEN.store(name.len(), Ordering::SeqCst);
+    crate::clock::enter(name);
 }
 
 fn current_stage() -> &'static str {
@@ -111,6 +115,7 @@ fn panic(info: &PanicInfo) -> ! {
         | VariableAttributes::BOOTSERVICE_ACCESS
         | VariableAttributes::RUNTIME_ACCESS;
     let saved = runtime::set_variable(PANIC, &VENDOR, attrs, text).is_ok();
+    let recovers = crate::recovery::panicked(current_stage());
     // Chasm never exits boot services, so the console and stall are there.
     {
         system::with_stdout(|out| {
@@ -125,6 +130,9 @@ fn panic(info: &PanicInfo) -> ! {
             }
         });
         boot::stall(Duration::from_secs(10));
+    }
+    if recovers {
+        runtime::reset(ResetType::COLD, Status::ABORTED, None);
     }
     power_off()
 }

@@ -81,6 +81,14 @@ don't report problems with Chasm to them.
   `systemctl reboot --boot-loader-entry=`, and `systemd-analyze` showing firmware and loader
   time), and automatic boot assessment: an entry with a boot counter (`+3`) that never comes up
   healthy is passed over for the one before it.
+- **Recovers from a bad start:** if Chasm hangs or panics while it starts, the machine resets and
+  the next start leaves out what it stopped in: the one driver, the theme or the pointers. After
+  trouble with the screen it draws a plain graphical menu, and if that fails as well, a text one.
+  When nothing is left to leave out, the firmware's next boot option takes over. `chasm.log` says
+  where it stopped.
+- **Copes with bad firmware:** VM tests make the firmware fail on purpose (screens that reject or
+  hang on images, full or read-only variable storage, short disk reads and more), and the default
+  entry still has to start. With several screens, the menu is on all of them.
 - **Btrfs snapshots:** an entry's submenu can list its snapper snapshots; picking one boots it
   on a writable overlay in RAM, even from a signed UKI (see [below](#btrfs-snapshots)).
 - **Every rEFInd/RefindPlus token is accepted**, and every alias (`don't_scan_dirs`,
@@ -148,6 +156,19 @@ Lints: `cargo clippy` (pedantic, `-D warnings`) with `--all-targets` for the hos
 
 Pull requests go to `dev`, the default branch. `main` takes changes only by merging `dev` into it,
 so `main` is what has been tried; follow `main` to install, `dev` for the latest.
+
+## Try it from a USB stick
+
+This starts Chasm without installing it. It lists what is on the computer's disks and waits.
+
+1. `nix build github:uairhahs/chasm#usb-image` makes `result/chasm-usb.img`.
+2. Write it to a stick, which erases the stick: `sudo dd if=result/chasm-usb.img of=/dev/sdX bs=4M
+conv=fsync`, with your stick's name for `sdX`.
+3. Start the computer from the stick. The image isn't signed, so Secure Boot has to be off. **If
+   Windows uses BitLocker, have its recovery key ready:** it may ask for it once Secure Boot changes.
+
+Starting something from the menu writes `EFI/BOOT/chasm.log` on the stick. It says which firmware and
+machine it ran on, how long each stage took and what went wrong, without serial numbers.
 
 ## Install
 

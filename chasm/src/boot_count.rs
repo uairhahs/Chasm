@@ -10,7 +10,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use chasm_core::bls::Tries;
-use uefi::boot::{self, OpenProtocolAttributes, OpenProtocolParams};
 use uefi::proto::media::file::{File, FileAttribute, FileInfo, FileMode};
 use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::{CString16, Handle};
@@ -30,21 +29,9 @@ pub fn count(volume: Handle, tries: &Tries, notes: &mut Vec<String>) {
     }
 }
 
-#[allow(unsafe_code)]
 fn rename(volume: Handle, tries: &Tries) -> Result<(), String> {
-    let params = OpenProtocolParams {
-        handle: volume,
-        agent: boot::image_handle(),
-        controller: None,
-    };
-    // SAFETY: GetProtocol shares the file system with whoever holds it
-    // (Chasm's own volume is held exclusively by its `FileSystem`, which
-    // is not using it while this runs). The volume stays installed for
-    // the whole boot, and the protocol is dropped before this returns.
-    let mut sfs = unsafe {
-        boot::open_protocol::<SimpleFileSystem>(params, OpenProtocolAttributes::GetProtocol)
-    }
-    .map_err(|e| format!("file system: {e}"))?;
+    let mut sfs =
+        crate::shared::open::<SimpleFileSystem>(volume).map_err(|e| format!("file system: {e}"))?;
     let mut root = sfs.open_volume().map_err(|e| format!("open volume: {e}"))?;
     let path = CString16::try_from(format!("loader\\entries\\{}", tries.file).as_str())
         .map_err(|_| "name is not UCS-2")?;

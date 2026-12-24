@@ -10,12 +10,13 @@ use chasm_core::config::{Config, MenuEntry, ScanFor};
 use chasm_core::scan::{self, FileEntry, Files, Place, Rules};
 use uefi::CString16;
 use uefi::boot;
-use uefi::fs::FileSystem;
 use uefi::proto::media::file::{Directory, File, FileAttribute, FileInfo, FileMode};
 use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::runtime::Time;
 
+use crate::clock;
 use crate::disks::{self, Kind};
+use crate::files::{bytes_read, read_all, read_up_to};
 
 /// A volume opened by its own `SimpleFileSystem` (any but Chasm's own).
 /// The protocol stays open while its root directory is in use.
@@ -56,19 +57,12 @@ impl Files for Raw {
 
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
         let mut file = self.open(path)?.into_regular_file()?;
-        let size = file.get_boxed_info::<FileInfo>().ok()?.file_size();
-        let mut buf = vec![0u8; usize::try_from(size).ok()?];
-        let n = file.read(&mut buf).ok()?;
-        buf.truncate(n);
-        Some(buf)
+        read_all(&mut file).ok()
     }
 
     fn head(&mut self, path: &str, len: usize) -> Option<Vec<u8>> {
         let mut file = self.open(path)?.into_regular_file()?;
-        let mut buf = vec![0u8; len];
-        let n = file.read(&mut buf).ok()?;
-        buf.truncate(n);
-        Some(buf)
+        read_up_to(&mut file, len).ok()
     }
 }
 
@@ -93,7 +87,7 @@ fn entry(info: &FileInfo) -> Option<FileEntry> {
 }
 
 /// A file time as one number that grows with time.
-fn stamp(t: &Time) -> u64 {
+pub fn stamp(t: &Time) -> u64 {
     (u64::from(t.year()) << 40)
         | (u64::from(t.month()) << 32)
         | (u64::from(t.day()) << 24)
@@ -102,9 +96,8 @@ fn stamp(t: &Time) -> u64 {
         | u64::from(t.second())
 }
 
-/// Chasm's own volume, through the file system it already holds open (a
-/// second, exclusive open is refused).
-struct Own<'a>(&'a mut FileSystem);
+/// Chasm's own volume, through the file system it already has open.
+struct Own<'a>(&'a mut crate::files::Files);
 
 impl Files for Own<'_> {
     fn list(&mut self, dir: &str) -> Vec<FileEntry> {
@@ -125,28 +118,58 @@ impl Files for Own<'_> {
     }
 
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
-        let name = CString16::try_from(format!("\\{path}").as_str()).ok()?;
-        self.0.read(name.as_ref()).ok()
+        self.0.read(&format!("\\{path}")).ok()
+    }
+
+    fn head(&mut self, path: &str, len: usize) -> Option<Vec<u8>> {
+        self.0.head(&format!("\\{path}"), len).ok()
     }
 }
 
 /// The menu: manual entries and scanned loaders in `scanfor` order.
 /// `own_dir` is Chasm's directory on its own volume (not scanned).
 pub fn entries(
-    fs: &mut FileSystem,
+    fs: &mut crate::files::Files,
+    config: &Config,
+    own_dir: &str,
+    notes: &mut Vec<String>,
+) -> Vec<MenuEntry> {
+    if config.scanfor.iter().all(|s| *s == ScanFor::Manual) {
+        return entries_on(&[], fs, config, own_dir, notes);
+    }
+    let began = clock::ticks();
+    // A firmware on a fast start-up path may leave disks unconnected.
+    crate::pci::connect_storage_controllers(notes);
+    let connected = clock::ticks();
+    let disks = disks::list();
+    let listed = clock::ticks();
+    let read = bytes_read();
+    let entries = entries_on(&disks, fs, config, own_dir, notes);
+    if let (Some(a), Some(b), Some(c), Some(d)) = (began, connected, listed, clock::ticks()) {
+        let ms = |from: u64, to: u64| {
+            let us = to.saturating_sub(from).checked_div(clock::ticks_per_us());
+            clock::ms(us.unwrap_or(0))
+        };
+        notes.push(format!(
+            "scan: controllers {}, volumes {}, loaders {} ({} KiB read)",
+            ms(a, b),
+            ms(b, c),
+            ms(c, d),
+            (bytes_read() - read) / 1024
+        ));
+    }
+    entries
+}
+
+/// [`entries`], given the volumes to scan.
+fn entries_on(
+    disks: &[disks::Disk],
+    fs: &mut crate::files::Files,
     config: &Config,
     own_dir: &str,
     notes: &mut Vec<String>,
 ) -> Vec<MenuEntry> {
     let rules = rules(config);
-    let wants_scan = config.scanfor.iter().any(|s| *s != ScanFor::Manual);
-    let disks = if wants_scan {
-        // A firmware on a fast start-up path may leave disks unconnected.
-        crate::pci::connect_storage_controllers();
-        disks::list()
-    } else {
-        Vec::new()
-    };
     let own = crate::firmware_boot::own_volume();
     let mut out = Vec::new();
     let mut manual_done = false;
@@ -243,7 +266,11 @@ pub fn entries(
 /// A menuentry with `snapshots <sort-key>` gets the snapshot entries with
 /// that sort key on its own volume as submenu entries
 /// (`SNAPSHOTS.md`).
-fn with_snapshots(fs: &mut FileSystem, mut entry: MenuEntry, notes: &mut Vec<String>) -> MenuEntry {
+fn with_snapshots(
+    fs: &mut crate::files::Files,
+    mut entry: MenuEntry,
+    notes: &mut Vec<String>,
+) -> MenuEntry {
     let Some(key) = entry.snapshots.clone() else {
         return entry;
     };
@@ -284,7 +311,7 @@ fn rules(config: &Config) -> Rules {
 }
 
 fn open_root(handle: uefi::Handle) -> Option<Raw> {
-    let mut sfs = boot::open_protocol_exclusive::<SimpleFileSystem>(handle).ok()?;
+    let mut sfs = crate::shared::open::<SimpleFileSystem>(handle).ok()?;
     let root = sfs.open_volume().ok()?;
     Some(Raw(root, sfs))
 }

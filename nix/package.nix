@@ -26,7 +26,8 @@ let
       ../payload
       ../vm/Cargo.toml
       ../vm/src
-      ../vm/broken-console # a workspace member, so cargo needs it
+      ../vm/hostile-firmware # a workspace member, so cargo needs it
+      ../vm/fast-watchdog # likewise
     ];
   };
 in

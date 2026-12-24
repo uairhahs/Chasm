@@ -76,6 +76,33 @@ pub fn usb_pointer_drivers() -> PathBuf {
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
 }
 
+/// rEFInd's ext4 driver, from the nixpkgs the flake pins (`vm-refind`).
+///
+/// # Panics
+/// If `nix` is missing or fails.
+#[must_use]
+pub fn ext4_driver() -> PathBuf {
+    flake_package(".#vm-refind").join("share/refind/drivers_x64/ext4_x64.efi")
+}
+
+/// Give the VMs booted in `scratch` a second disk: ext4, labelled `label`,
+/// holding `file` at `path`.
+///
+/// # Panics
+/// If `mkfs.ext4` is missing or fails.
+pub fn ext4_disk(scratch: &Scratch, label: &str, path: &str, file: &Path) {
+    let staged = scratch.path().join("ext4");
+    let target = staged.join(path);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(file, target).unwrap();
+    // Without the features newer than rEFInd's driver.
+    run(Command::new("mkfs.ext4")
+        .args(["-q", "-O", "^64bit,^metadata_csum", "-L", label, "-d"])
+        .arg(&staged)
+        .arg(scratch.path().join("data.img"))
+        .arg("32M"));
+}
+
 /// Stock RefindPlus, the release Chasm forked from (`vm/refindplus.nix`,
 /// fetched and pinned with Nix), for the differential tests.
 ///
@@ -162,12 +189,25 @@ pub struct Esp {
     gpt: Option<String>,
     /// Chasm's BIOS boot code installed, for a BIOS machine (`Esp::bios`).
     bios: bool,
+    /// A finished disk image to use as it is (`Esp::disk_image`).
+    disk_image: Option<PathBuf>,
+    /// Formatted with 4096-byte sectors (`Esp::big_sectors`).
+    big_sectors: bool,
 }
 
 impl Esp {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A copy of the finished disk image `path`, without other files.
+    #[must_use]
+    pub fn disk_image(path: &Path) -> Self {
+        Self {
+            disk_image: Some(path.to_owned()),
+            ..Self::default()
+        }
     }
 
     /// Add a file.
@@ -186,6 +226,13 @@ impl Esp {
     pub fn copy(self, path: &str, from: &Path) -> Self {
         let bytes = std::fs::read(from).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
         self.file(path, bytes)
+    }
+
+    /// Format the ESP with 4096-byte sectors.
+    #[must_use]
+    pub fn big_sectors(mut self) -> Self {
+        self.big_sectors = true;
+        self
     }
 
     /// Write a 64 MiB FAT image holding the files.
@@ -213,6 +260,10 @@ impl Esp {
 
     fn image(&self, scratch: &Scratch) -> PathBuf {
         let img = scratch.path().join("esp.img");
+        if let Some(image) = &self.disk_image {
+            std::fs::write(&img, std::fs::read(image).unwrap()).unwrap();
+            return img;
+        }
         match &self.gpt {
             None => self.fat(&img, &scratch.path().join("staged"), None),
             Some(guid) => {
@@ -257,7 +308,10 @@ impl Esp {
         run(Command::new("truncate").args(["-s", "64M"]).arg(img));
         let mut mformat = Command::new("mformat");
         mformat.arg("-i").arg(img);
-        if !self.bios {
+        if self.big_sectors {
+            // Too few clusters for FAT32.
+            mformat.args(["-M", "4096", "-c", "1"]);
+        } else if !self.bios {
             mformat.arg("-F");
         }
         if let Some(label) = label {
@@ -423,6 +477,79 @@ fn gpt_disk_with(
     out.write_all(&std::fs::read(fat).unwrap()).unwrap();
 }
 
+/// What the VM's disks are attached to.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Bus {
+    #[default]
+    Virtio,
+    Nvme,
+    Sata,
+    Usb,
+}
+
+impl Bus {
+    fn device(self) -> &'static str {
+        match self {
+            Self::Virtio => "virtio-blk-pci",
+            Self::Nvme => "nvme,serial=chasm",
+            Self::Sata => "ide-hd",
+            Self::Usb => "usb-storage,bus=xhci.0",
+        }
+    }
+}
+
+/// Whose edk2 firmware the VM runs.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Firmware {
+    /// The build that comes with QEMU.
+    #[default]
+    Qemu,
+    /// From May 2022 (the flake's `vm-firmware-old`).
+    Old,
+    /// The current one (the flake's `vm-firmware-new`).
+    New,
+}
+
+impl Firmware {
+    /// The code and variable store files.
+    fn files(self, secure_boot: bool) -> (PathBuf, PathBuf) {
+        let package = match self {
+            Self::Qemu => {
+                let code = if secure_boot {
+                    "edk2-x86_64-secure-code.fd"
+                } else {
+                    "edk2-x86_64-code.fd"
+                };
+                return (firmware(code), firmware("edk2-i386-vars.fd"));
+            }
+            Self::Old => ".#vm-firmware-old",
+            Self::New => ".#vm-firmware-new",
+        };
+        assert!(!secure_boot, "only QEMU's firmware has a Secure Boot build");
+        let fv = flake_package(package).join("FV");
+        (fv.join("OVMF_CODE.fd"), fv.join("OVMF_VARS.fd"))
+    }
+}
+
+/// Build one of the flake's packages.
+///
+/// # Panics
+/// If `nix` is missing or the build fails.
+#[must_use]
+pub fn flake_package(name: &str) -> PathBuf {
+    let out = Command::new("nix")
+        .args(["build", "--no-link", "--print-out-paths", name])
+        .current_dir(workspace())
+        .output()
+        .expect("nix");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+}
+
 /// How to start the VM.
 // Independent switches for one VM; a bool each reads best at call sites.
 #[allow(clippy::struct_excessive_bools)]
@@ -432,10 +559,22 @@ pub struct Options {
     pub usb_mouse: bool,
     /// Attach a USB tablet (absolute pointer).
     pub usb_tablet: bool,
+    /// What the disks are attached to.
+    pub bus: Bus,
+    /// Whose firmware to boot.
+    pub firmware: Firmware,
+    /// Memory in MiB; 0 is the usual 512.
+    pub memory: u32,
+    /// The disks have 4096-byte sectors; pair it with `Esp::big_sectors`.
+    pub big_sectors: bool,
     /// Boot with Secure Boot firmware.
     pub secure_boot: bool,
     /// Screen resolution offered to the firmware (EDID); QEMU's default otherwise.
     pub resolution: Option<(u32, u32)>,
+    /// No graphics adapter at all: only the serial console.
+    pub no_graphics: bool,
+    /// A second graphics adapter with a screen of its own.
+    pub second_screen: bool,
     /// Let a firmware reset restart the VM (NVRAM kept) instead of ending QEMU.
     pub allow_reset: bool,
     /// Keep the NVRAM (`vars.fd`) a previous boot in the same scratch left.
@@ -487,11 +626,7 @@ impl Vm {
             cmd.args(["-machine", "pc"]);
         } else {
             let vars = nvram(scratch, options);
-            let code = firmware(if options.secure_boot {
-                "edk2-x86_64-secure-code.fd"
-            } else {
-                "edk2-x86_64-code.fd"
-            });
+            let (code, _) = options.firmware.files(options.secure_boot);
             cmd.args(["-machine", "q35,smm=on,i8042=off"])
                 .arg("-drive")
                 .arg(format!(
@@ -504,15 +639,22 @@ impl Vm {
                     vars.display()
                 ));
         }
-        cmd.args(["-accel", "kvm", "-m", "512", "-display", "none"])
+        let memory = if options.memory == 0 {
+            512
+        } else {
+            options.memory
+        };
+        // Numbers that must never get into a log.
+        cmd.args(["-smbios", "type=1,serial=SERIAL-NUMBER"])
+            .args(["-uuid", "5ec2e700-0000-4000-8000-000000000001"]);
+        cmd.args(["-accel", "kvm", "-display", "none", "-m"])
+            .arg(memory.to_string())
+            // Before the disks, which may be on it.
+            .args(["-device", "qemu-xhci,id=xhci"])
             .arg("-drive")
             .arg(format!("if=none,id=esp,format=raw,file={}", img.display()))
             .arg("-device")
-            .arg(if options.keep_boot_entries {
-                "virtio-blk-pci,drive=esp".to_owned()
-            } else {
-                "virtio-blk-pci,drive=esp,bootindex=0".to_owned()
-            });
+            .arg(disk_device(options, "esp", !options.keep_boot_entries));
         let data = scratch.path().join("data.img");
         if data.exists() {
             cmd.arg("-drive")
@@ -520,20 +662,16 @@ impl Vm {
                     "if=none,id=data,format=raw,file={}",
                     data.display()
                 ))
-                .args(["-device", "virtio-blk-pci,drive=data"]);
+                .arg("-device")
+                .arg(disk_device(options, "data", false));
         }
-        cmd.args([
-            "-device",
-            "qemu-xhci,id=xhci",
-            "-device",
-            "usb-kbd,bus=xhci.0",
-        ])
-        .args(["-nic", "none", "-serial", "stdio"])
-        .arg("-qmp")
-        .arg(format!("unix:{},server=on,wait=off", qmp_path.display()))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+        cmd.args(["-device", "usb-kbd,bus=xhci.0"])
+            .args(["-nic", "none", "-serial", "stdio"])
+            .arg("-qmp")
+            .arg(format!("unix:{},server=on,wait=off", qmp_path.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
         // Only the Secure Boot firmware is built for SMM; given an SMM-only
         // flash, the other one silently keeps its variables in RAM instead.
         if options.secure_boot {
@@ -545,10 +683,7 @@ impl Vm {
         if options.usb_mouse {
             cmd.args(["-device", "usb-mouse,bus=xhci.0"]);
         }
-        if let Some((w, h)) = options.resolution {
-            cmd.args(["-vga", "none", "-device"])
-                .arg(format!("VGA,edid=on,xres={w},yres={h},vgamem_mb=64"));
-        }
+        graphics(&mut cmd, options);
         if options.usb_tablet {
             cmd.args(["-device", "usb-tablet,bus=xhci.0"]);
         }
@@ -809,6 +944,7 @@ pub fn png_solid(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
 }
 
 /// A screenshot: width, height and RGB pixels.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Screen {
     pub width: u32,
     pub height: u32,
@@ -828,10 +964,19 @@ impl Vm {
     /// Take a screenshot (QMP `screendump`, PPM).
     #[must_use]
     pub fn screenshot(&mut self, scratch: &Scratch) -> Option<Screen> {
+        self.screendump(scratch, "")
+    }
+
+    /// A screenshot of the `second_screen`.
+    pub fn second_screenshot(&mut self, scratch: &Scratch) -> Option<Screen> {
+        self.screendump(scratch, r#","device":"second""#)
+    }
+
+    fn screendump(&mut self, scratch: &Scratch, device: &str) -> Option<Screen> {
         let file = scratch.path().join("screen.ppm");
         let _ = std::fs::remove_file(&file);
         self.qmp(&format!(
-            r#"{{"execute":"screendump","arguments":{{"filename":"{}"}}}}"#,
+            r#"{{"execute":"screendump","arguments":{{"filename":"{}"{device}}}}}"#,
             file.display()
         ));
         let bytes = std::fs::read(&file).ok()?;
@@ -1063,12 +1208,39 @@ fn enroll(vars: &Path) {
     run(cmd.args(["--secure-boot", "--no-microsoft"]));
 }
 
+/// The disk on the drive `id`, as a `-device`.
+fn disk_device(options: Options, id: &str, first: bool) -> String {
+    let mut device = format!("{},drive={id}", options.bus.device());
+    if first {
+        device.push_str(",bootindex=0");
+    }
+    if options.big_sectors {
+        device.push_str(",logical_block_size=4096,physical_block_size=4096");
+    }
+    device
+}
+
+/// The VM's graphics adapter: QEMU's own, one of a given size, or none.
+fn graphics(cmd: &mut Command, options: Options) {
+    if options.no_graphics || options.resolution.is_some() {
+        cmd.args(["-vga", "none"]);
+    }
+    if options.second_screen {
+        cmd.args(["-device", "secondary-vga,id=second"]);
+    }
+    if let Some((w, h)) = options.resolution {
+        cmd.arg("-device")
+            .arg(format!("VGA,edid=on,xres={w},yres={h},vgamem_mb=64"));
+    }
+}
+
 /// The VM's NVRAM, `vars.fd` in `scratch`: fresh from the template (with
 /// the test Secure Boot keys enrolled when asked) unless `keep_vars`.
 fn nvram(scratch: &Scratch, options: Options) -> PathBuf {
     let vars = scratch.path().join("vars.fd");
     if !(options.keep_vars && vars.exists()) {
-        std::fs::copy(firmware("edk2-i386-vars.fd"), &vars).unwrap();
+        let (_, template) = options.firmware.files(options.secure_boot);
+        std::fs::copy(template, &vars).unwrap();
         // Copied from the read-only Nix store: make it writable for the firmware.
         let mut perms = std::fs::metadata(&vars).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);

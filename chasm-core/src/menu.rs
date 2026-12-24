@@ -130,6 +130,7 @@ pub enum Outcome {
 
 /// Menu state.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Menu {
     selected: Item,
     /// Milliseconds left before the selected item starts; `None` once cancelled.
@@ -159,6 +160,8 @@ pub struct Menu {
     open: Option<Open>,
     /// Clickable rows of the open submenu, as the caller laid them out.
     sub_rows: Vec<Rect>,
+    /// Entries and tools show as one list: see [`Menu::as_list`].
+    list: bool,
 }
 
 /// An open submenu: its entry and the selected row. Rows are the entry with
@@ -202,6 +205,7 @@ impl Menu {
             shortcuts: Vec::new(),
             open: None,
             sub_rows: Vec::new(),
+            list: false,
         }
     }
 
@@ -235,6 +239,12 @@ impl Menu {
     pub fn with_shortcuts(mut self, keys: Vec<(char, Item)>) -> Self {
         self.shortcuts = keys;
         self
+    }
+
+    /// The menu shows as one list, entries first, then tools: the arrow keys
+    /// go through it row by row.
+    pub fn as_list(&mut self) {
+        self.list = true;
     }
 
     /// The open submenu: (entry, selected row). Row 0 is the entry with its
@@ -354,6 +364,21 @@ impl Menu {
             Item::Tool(tools - 1)
         } else {
             Item::Entry(entries.saturating_sub(1))
+        };
+        let key = match key {
+            Key::Up | Key::Left if self.list && !in_entries && index == 0 && entries > 0 => {
+                self.selected = Item::Entry(entries - 1);
+                return Outcome::Redraw;
+            }
+            Key::Down | Key::Right
+                if self.list && in_entries && index + 1 >= entries && tools > 0 =>
+            {
+                self.selected = Item::Tool(0);
+                return Outcome::Redraw;
+            }
+            Key::Up if self.list => Key::Left,
+            Key::Down if self.list => Key::Right,
+            key => key,
         };
         self.selected = match key {
             Key::Enter => return Outcome::Start(self.selected),
@@ -590,6 +615,16 @@ pub fn pick_default(
     selection: &[alloc::string::String],
     previous: Option<&str>,
 ) -> usize {
+    find_default(titles, selection, previous).unwrap_or(0)
+}
+
+/// The entry `default_selection` names, if it is in the menu.
+#[must_use]
+pub fn find_default(
+    titles: &[&str],
+    selection: &[alloc::string::String],
+    previous: Option<&str>,
+) -> Option<usize> {
     selection
         .iter()
         .filter_map(|want| match want.as_str() {
@@ -600,7 +635,6 @@ pub fn pick_default(
             let exact = titles.iter().position(|t| t.eq_ignore_ascii_case(want));
             exact.or_else(|| titles.iter().position(|t| contains_ignore_case(t, want)))
         })
-        .unwrap_or(0)
 }
 
 /// RefindPlus stores the menu title, e.g. `Load Manual Stanza: CachyOS`.

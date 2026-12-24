@@ -6,9 +6,11 @@ members = [
   "chasm-snapshots",
   "payload",
   "vm",
-  "vm/broken-console",
+  "vm/hostile-firmware",
+  "vm/fast-watchdog",
 ]
 # chasm and payload only build for x86_64-unknown-uefi; the vm tests build them.
+exclude = ["fuzz"]
 default-members = ["chasm-core", "chasm-snapshots", "vm"]
 
 [workspace.package]

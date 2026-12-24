@@ -180,6 +180,7 @@ fn the_last_booted_entry_is_the_default_next_time() {
 
 #[test]
 fn starting_an_entry_leaves_a_log_of_what_the_hardware_did() {
+    const SERIAL: &str = "SERIAL-NUMBER";
     let scratch = Scratch::new("diag-log");
     let mut vm = Vm::boot(
         &scratch,
@@ -199,6 +200,11 @@ fn starting_an_entry_leaves_a_log_of_what_the_hardware_did() {
     assert!(log.contains("blits") && log.contains("failed 0"), "{log}");
     assert!(log.contains("mouse 0:") && log.contains("polls"), "{log}");
     assert!(log.contains("special keys"), "{log}");
+    // What a stranger's log has to say about their machine, and mustn't.
+    for part in ["firmware: ", "machine: QEMU", "Secure Boot off", "modes: "] {
+        assert!(log.contains(part), "no {part:?}: {log}");
+    }
+    assert!(!log.contains(SERIAL) && !log.contains("5ec2e7"), "{log}");
 }
 
 #[test]

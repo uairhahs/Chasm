@@ -30,7 +30,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "chasm-broken-console"
+name = "chasm-core"
+version = "0.2.0"
+dependencies = [
+ "miniz_oxide",
+ "zune-core",
+ "zune-png",
+]
+
+[[package]]
+name = "chasm-fast-watchdog"
 version = "0.2.0"
 dependencies = [
  "uefi",
@@ -38,12 +47,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "chasm-core"
+name = "chasm-hostile-firmware"
 version = "0.2.0"
 dependencies = [
- "miniz_oxide",
- "zune-core",
- "zune-png",
+ "uefi",
+ "uefi-raw",
 ]
 
 [[package]]

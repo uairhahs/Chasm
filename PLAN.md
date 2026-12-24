@@ -63,8 +63,11 @@ the code under test.
 
 ## Analysis and checks
 
-- `cargo clippy` (pedantic), `cargo deny`, Miri on `chasm-core`, fuzzing the
-  config parser.
+- `cargo clippy` (pedantic), `cargo deny` (`deny.toml`), and fuzzing of
+  everything Chasm reads that it didn't write itself (`fuzz/`; try
+  `nix develop .#fuzz -c fuzz/run.sh 60`). No Miri: `chasm-core` has no
+  unsafe code, and the PNG library, which has, is fuzzed under
+  AddressSanitizer.
 - rust-anything (github.com/erkamyaman/rust-anything): its record/replay needs
   callable units, which RefindPlus's EDK2-bound C does not offer directly, so
   its approach is applied through the VM: run each scenario on the C Chasm and
@@ -117,7 +120,7 @@ open until it is understood.
         firmware's console reports every write as failed, and
         `uefi::println!` panics on a failed write. Chasm's own `println!`
         (`chasm/src/console.rs`) ignores console errors; a test driver that
-        makes every console write fail (`vm/broken-console`) reproduces the
+        makes every console write fail (now `vm/hostile-firmware`, `console-fails`) reproduces the
         panic in the VM.
   - [x] Confirmed on the machine (2026-12-20): the menu appears, the
         default entry starts on its own, and the previous panic is in
