@@ -33,6 +33,9 @@
         bios = import ./nix/bios.nix { inherit pkgs; };
         shim-fedora = import ./nix/shim-fedora.nix { inherit pkgs; };
         vm-qemu = nixpkgs-qemu.legacyPackages.${system}.qemu;
+        # For its ext4 driver (vm/tests/filesystem_driver.rs); newer nixpkgs
+        # no longer has it.
+        vm-refind = nixpkgs-qemu.legacyPackages.${system}.refind;
         default = chasm;
       };
 

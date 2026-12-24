@@ -76,17 +76,17 @@ pub fn usb_pointer_drivers() -> PathBuf {
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
 }
 
-/// rEFInd's ext4 driver (`vm/refind.nix`).
+/// rEFInd's ext4 driver, from the nixpkgs the flake pins (`vm-refind`).
 ///
 /// # Panics
-/// If `nix-build` is missing or fails.
+/// If `nix` is missing or fails.
 #[must_use]
 pub fn ext4_driver() -> PathBuf {
-    let out = Command::new("nix-build")
-        .arg(workspace().join("vm/refind.nix"))
-        .args(["-I", "nixpkgs=flake:nixpkgs", "--no-out-link"])
+    let out = Command::new("nix")
+        .args(["build", "--no-link", "--print-out-paths", ".#vm-refind"])
+        .current_dir(workspace())
         .output()
-        .expect("nix-build (rEFInd's drivers come from Nix)");
+        .expect("nix (rEFInd's drivers come from Nix)");
     assert!(
         out.status.success(),
         "{}",
