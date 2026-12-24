@@ -13,6 +13,7 @@ mod firmware_boot;
 mod loader_interface;
 mod panic;
 mod pci;
+mod recovery;
 mod scanning;
 mod screen;
 mod snapshot;
@@ -33,6 +34,7 @@ use chasm_core::menu::{
     self, AbsoluteRange, Event, Item, Key, Menu, Motion, Outcome, PointerReport, Rect,
     previous_boot,
 };
+use chasm_core::recovery::{self as recover, Drivers, Plan, Start};
 use chasm_core::render::{self, Image, Scene};
 use chasm_core::tools::{self, Action};
 use chasm_core::volumes;
@@ -84,10 +86,21 @@ fn main() -> Status {
     let entered = ticks();
     panic::stage("start");
     uefi::helpers::init().unwrap();
+    let plan = recovery::begin();
+    if let Some(failure) = &plan.note {
+        println!("chasm: {failure}");
+    }
+    if plan.start == Start::HandBack {
+        println!("chasm: handing back to the firmware");
+        boot::stall(Duration::from_secs(3));
+        return Status::ABORTED;
+    }
     panic::test_trigger();
     clock::calibrate();
     loader_interface::time("LoaderTimeInitUSec", entered);
-    match run() {
+    let ended = run(plan);
+    recovery::finished();
+    match ended {
         Ok(()) => Status::SUCCESS,
         Err(e) => {
             println!("chasm: {e}");
@@ -97,17 +110,17 @@ fn main() -> Status {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run(plan: Plan) -> Result<(), String> {
     panic::stage("files");
     let dir = own_dir().ok_or("cannot find Chasm's own directory")?;
     let image_fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.to_string())?;
     let mut fs = FileSystem::new(image_fs);
     keep_previous_log(&mut fs, &dir);
     let mut config = load_config(&mut fs, &dir)?;
-    panic::stage("drivers");
-    load_drivers(&mut fs, &join(&dir, "drivers_x64"));
+    let left_out = load_drivers(&mut fs, &join(&dir, "drivers_x64"), &plan.drivers);
     panic::stage("scan");
-    let mut scan_notes = Vec::new();
+    recovery::reached("scan");
+    let mut scan_notes = Vec::from_iter(plan.note);
     config.entries = scanning::entries(&mut fs, &config, &dir, &mut scan_notes);
     let tools = find_tools(&mut fs, &config.showtools);
     panic::stage("loader interface");
@@ -147,9 +160,19 @@ fn run() -> Result<(), String> {
     let titles: Vec<&str> = config.entries.iter().map(|e| e.title.as_str()).collect();
     let vars = join(&dir, "vars");
     let previous = previous_entry(&mut fs, &config, &vars);
-    let mut default = menu::pick_default(&titles, &config.default_selection, previous.as_deref());
-    if let Some(i) = requested {
-        default = i;
+    let configured = menu::find_default(&titles, &config.default_selection, previous.as_deref());
+    let default = requested.or(configured).unwrap_or(0);
+    if left_out {
+        // The default may be on a disk only that driver reads. What the OS or loader.conf asks for comes first, so it counts as
+        // missing even if `default_selection` is there.
+        let found = match requests.default {
+            Some(_) => requested.is_some(),
+            None => configured.is_some(),
+        };
+        if !found {
+            scan_notes.push("safe start: the default entry is missing; waiting".into());
+            (config.timeout, config.direct_boot) = (None, false);
+        }
     }
     let mut startup_notes = startup_notes(&mut fs, &config, &vars);
     startup_notes.append(&mut scan_notes);
@@ -223,7 +246,7 @@ fn show_menu(
     let geometry = layout(screen, config.entries.len(), tools.len(), config.mouse_size);
     let shown: Vec<Tool> = tools.iter().map(|(t, _)| *t).collect();
     let assets = theme::load(config, &shown, &geometry, size, &mut |path| {
-        read_bytes(fs, &join(dir, path))
+        recovery::graphics().then(|| read_bytes(fs, &join(dir, path)))?
     });
     let mut menu = new_menu(config, &geometry, default, screen, &shown);
     let (mut mice, mut touch) = open_pointers(config, screen);
@@ -243,16 +266,11 @@ fn show_menu(
         countdown_label: countdown_label(config),
     };
     let (mut redraw, mut painter) = (true, Painter::new(size));
+    recovery::finished();
     keys.notes.extend(watchdog::disarm());
     loop {
-        if redraw && let Some(display) = display.as_mut() {
-            let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
-            let began = ticks();
-            painter.paint(display, &menu, cursor, (false, keys.notice_shown), &look);
-            keys.timing.painted(began);
-            if let Some(rows) = look.submenu_rows(&menu, size) {
-                menu.set_submenu_rows(rows);
-            }
+        if redraw {
+            painter.refresh(display.as_mut(), &mut menu, config, &mut keys, &look);
             redraw = false;
         }
         let mut events = Vec::new();
@@ -866,6 +884,45 @@ impl<'a> Look<'a> {
     }
 }
 
+/// The menu as text on the firmware's console, where Chasm has no graphics:
+/// in a safe start, or on a machine without any.
+#[derive(Default)]
+struct TextMenu {
+    /// The selected item and open submenu it shows.
+    shown: Option<(Item, Option<(usize, usize)>)>,
+}
+
+impl TextMenu {
+    /// Print the menu again if the selection moved. The countdown is only
+    /// in the first one: a console can be slow, or scroll.
+    fn show(&mut self, menu: &Menu, look: &Look) {
+        let key = (menu.selected(), menu.submenu());
+        if self.shown == Some(key) {
+            return;
+        }
+        println!("");
+        let row = |selected: bool, title: &str| {
+            println!("{} {title}", if selected { ">" } else { " " });
+        };
+        if let Some((entry, selected)) = menu.submenu() {
+            for (i, title) in look.sub_rows.get(entry).into_iter().flatten().enumerate() {
+                row(i == selected, title);
+            }
+        } else {
+            for (i, title) in look.titles.iter().enumerate() {
+                row(menu.selected() == Item::Entry(i), title);
+            }
+            for (i, title) in look.tool_titles.iter().enumerate() {
+                row(menu.selected() == Item::Tool(i), title);
+            }
+        }
+        if let (None, Some(seconds)) = (self.shown, menu.countdown()) {
+            println!("{} in {seconds} seconds", look.countdown_label);
+        }
+        self.shown = Some(key);
+    }
+}
+
 /// Selection, countdown, start screen, notice and open submenu (entry,
 /// row) that a frame shows.
 type Drawn = (Item, Option<u32>, bool, bool, Option<(usize, usize)>);
@@ -879,9 +936,33 @@ struct Painter {
     /// What the frame shows: see [`Drawn`].
     drawn: Option<Drawn>,
     shown_pointer: Option<(i32, i32)>,
+    /// The menu where there is no display.
+    text: TextMenu,
 }
 
 impl Painter {
+    /// Show the menu as it is now: drawn, or as text without a display.
+    fn refresh(
+        &mut self,
+        display: Option<&mut screen::Screen>,
+        menu: &mut Menu,
+        config: &Config,
+        keys: &mut KeyLog,
+        look: &Look,
+    ) {
+        let Some(display) = display else {
+            self.text.show(menu, look);
+            return;
+        };
+        let cursor = (config.enable_mouse && menu.pointer_visible()).then(|| menu.pointer());
+        let began = ticks();
+        self.paint(display, menu, cursor, (false, keys.notice_shown), look);
+        keys.timing.painted(began);
+        if let Some(rows) = look.submenu_rows(menu, display.size()) {
+            menu.set_submenu_rows(rows);
+        }
+    }
+
     /// The start screen: feedback that the choice registered, and what
     /// stays up while the loader loads, instead of the menu.
     fn show_starting(&mut self, display: Option<&mut screen::Screen>, menu: &Menu, look: &Look) {
@@ -895,6 +976,7 @@ impl Painter {
             frame: Image::solid(size.0, size.1, [0, 0, 0, 255]),
             drawn: None,
             shown_pointer: None,
+            text: TextMenu::default(),
         }
     }
 
@@ -1009,6 +1091,9 @@ impl Painter {
 /// The pointer devices `config` asks for.
 fn open_pointers(config: &Config, screen: (i32, i32)) -> (Mice, Touch) {
     panic::stage("pointers");
+    if !recovery::graphics() {
+        return (Mice::default(), Touch::default());
+    }
     if config.enable_mouse || config.enable_touch {
         connect_usb();
     }
@@ -1133,7 +1218,11 @@ fn previous_entry(fs: &mut FileSystem, config: &Config, vars: &str) -> Option<St
 }
 
 fn open_screen(config: &Config) -> Option<screen::Screen> {
+    if !recovery::graphics() {
+        return None;
+    }
     panic::stage("screen");
+    recovery::reached("screen");
     // The firmware's text console draws on the same screen; with its cursor
     // on, it can leave a block over the menu (seen on the laptop). RefindPlus
     // turns it off too (Main/screenmgt.c).
@@ -1357,15 +1446,49 @@ fn connect_all() {
 /// does, also restarts display drivers, and on the laptop (two graphics
 /// outputs) that wiped the screen as the menu appeared. Disks the firmware
 /// never connected are found by [`find_volume`] when an entry needs them.
-fn load_drivers(fs: &mut FileSystem, dir: &str) {
-    start_drivers(fs, dir);
+///
+/// The firmware's own drivers are connected first, then each of `dir`'s as
+/// it is loaded, so that one that hangs is known by name. Returns whether
+/// `drivers` left any out.
+fn load_drivers(fs: &mut FileSystem, dir: &str, drivers: &Drivers) -> bool {
+    let mut left_out = false;
+    panic::stage("disks");
+    recovery::reached("disks");
     connect_storage();
+    for name in driver_names(fs, dir) {
+        if !drivers.include(&name) {
+            println!("chasm: driver {name} left out");
+            left_out = true;
+            continue;
+        }
+        panic::stage("drivers");
+        recovery::reached(&recover::driver_stage(&name));
+        let file = format!("{dir}\\{name}");
+        match load(fs, &file)
+            .and_then(|image| boot::start_image(image).map_err(|e| format!("start {file}: {e}")))
+        {
+            Ok(()) => println!("chasm: loaded driver {name}"),
+            Err(e) => println!("chasm: {e}"),
+        }
+        connect_storage();
+    }
+    left_out
 }
 
-/// Connect drivers (file system drivers included) to every block device.
+/// Connect drivers (file system drivers included) to every block device
+/// whose file system isn't readable yet.
 fn connect_storage() {
     for handle in boot::find_handles::<uefi::proto::media::block::BlockIO>().unwrap_or_default() {
-        let _ = boot::connect_controller(handle, &[], None, true);
+        if !matches!(
+            boot::test_protocol::<SimpleFileSystem>(boot::OpenProtocolParams {
+                handle,
+                agent: boot::image_handle(),
+                controller: None,
+            }),
+            Ok(true)
+        ) {
+            let _ = boot::connect_controller(handle, &[], None, true);
+        }
     }
 }
 
@@ -1384,27 +1507,19 @@ fn find_volume(spec: &[String]) -> Option<Handle> {
     })
 }
 
-fn start_drivers(fs: &mut FileSystem, dir: &str) {
+/// The `.efi` files in `dir`.
+fn driver_names(fs: &mut FileSystem, dir: &str) -> Vec<String> {
     let Ok(path) = CString16::try_from(dir) else {
-        return;
+        return Vec::new();
     };
     let Ok(entries) = fs.read_dir(path.as_ref()) else {
-        return;
+        return Vec::new();
     };
-    let names: Vec<String> = entries
+    entries
         .filter_map(Result::ok)
         .map(|info| info.file_name().to_string())
         .filter(|name| name.to_ascii_lowercase().ends_with(".efi"))
-        .collect();
-    for name in names {
-        let file = format!("{dir}\\{name}");
-        match load(fs, &file)
-            .and_then(|image| boot::start_image(image).map_err(|e| format!("start {file}: {e}")))
-        {
-            Ok(()) => println!("chasm: loaded driver {name}"),
-            Err(e) => println!("chasm: {e}"),
-        }
-    }
+        .collect()
 }
 
 /// Load an EFI image from chasm's volume, with its device path set so the
@@ -1549,6 +1664,7 @@ fn start_with(image: uefi::Handle, options: Option<&str>, is_loader: bool) -> Re
     } else {
         let _ = watchdog::disarm();
     }
+    recovery::finished();
     let ended = boot::start_image(image).map_err(|e| e.to_string());
     // It gave up, and the menu may wait again.
     let _ = watchdog::disarm();
@@ -1557,6 +1673,7 @@ fn start_with(image: uefi::Handle, options: Option<&str>, is_loader: bool) -> Re
 
 /// Reset the machine; only returns (with an error) if the firmware does.
 fn reset(kind: ResetType) -> Result<(), String> {
+    recovery::finished();
     runtime::reset(kind, Status::SUCCESS, None);
     Err("the firmware did not reset".into())
 }

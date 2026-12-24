@@ -1,7 +1,8 @@
 //! Test payload for chasm's VM tests: prints the path it was loaded from on
 //! the console (which OVMF mirrors to the serial port) and powers off;
-//! one whose path contains "slow" waits 10 s first, and one with a
-//! `\chasm-payload.hang` file on its volume never gets that far. The path and options
+//! one whose path contains "slow" waits 10 s first, and one with "hang"
+//! in its path, or a `\chasm-payload.hang` file on its volume, never gets
+//! that far. The path and options
 //! also go to `\chasm-payload.log` on its own volume, for firmware with no
 //! serial console (OpenDuet on a BIOS machine).
 #![no_std]
@@ -68,7 +69,7 @@ fn main() -> Status {
     if path.as_deref().is_some_and(|p| p.contains("slow")) {
         boot::stall(core::time::Duration::from_secs(10));
     }
-    if told_to_hang() {
+    if path.as_deref().is_some_and(|p| p.contains("hang")) || told_to_hang() {
         println!("chasm-payload hangs");
         loop {
             boot::stall(core::time::Duration::from_secs(1));
