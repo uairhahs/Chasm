@@ -25,6 +25,8 @@ fn pe(extra: u8) -> Vec<u8> {
 struct Tree {
     /// Path ("EFI\\BOOT\\bootx64.efi") -> (contents, modified).
     files: BTreeMap<String, (Vec<u8>, u64)>,
+    /// Files read whole.
+    read: Vec<String>,
 }
 
 impl Tree {
@@ -69,7 +71,17 @@ impl Files for Tree {
         seen
     }
 
+    fn head(&mut self, path: &str, len: usize) -> Option<Vec<u8>> {
+        let (contents, _) = self
+            .files
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(path))?
+            .1;
+        Some(contents[..len.min(contents.len())].to_vec())
+    }
+
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
+        self.read.push(path.to_owned());
         self.files
             .iter()
             .find(|(p, _)| p.eq_ignore_ascii_case(path))
@@ -738,4 +750,19 @@ mod boot_counting {
         );
         assert_eq!(bls::split_counter("x+1-0"), ("x", Some((1, 0))));
     }
+}
+
+#[test]
+fn a_loader_is_read_whole_only_if_it_could_be_the_fallback() {
+    let mut other = pe(0);
+    other.push(0);
+    let mut t = Tree::default()
+        .efi("EFI\\BOOT\\bootx64.efi")
+        .efi("EFI\\systemd\\systemd-bootx64.efi")
+        .add("EFI\\ubuntu\\grubx64.efi", other, 0);
+    let found = scan(&mut t, &Rules::default(), &here());
+    assert_eq!(found.len(), 2);
+    let whole = |name: &str| t.read.iter().any(|p| p.ends_with(name));
+    assert!(whole("systemd-bootx64.efi"), "{:?}", t.read);
+    assert!(!whole("grubx64.efi"), "{:?}", t.read);
 }

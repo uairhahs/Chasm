@@ -75,6 +75,13 @@ impl Files for Disk {
         out
     }
 
+    fn head(&mut self, path: &str, len: usize) -> Option<Vec<u8>> {
+        self.read(path).map(|mut bytes| {
+            bytes.truncate(len);
+            bytes
+        })
+    }
+
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
         self.0.get(&path.to_lowercase()).map(|(c, _)| c.clone())
     }
