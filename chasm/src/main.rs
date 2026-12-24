@@ -1095,8 +1095,6 @@ impl Painter {
         for &area in &areas {
             render::render_area(&mut self.frame, geometry, theme, &scene(key), area);
         }
-        // The copies show no pointer.
-        let changed = areas.clone();
         self.drawn = Some(key);
         if pointer != self.shown_pointer {
             let side = i32::try_from(geometry.pointer).unwrap_or(0);
@@ -1113,13 +1111,36 @@ impl Painter {
         let shown = pointer
             .zip(theme.pointer.as_ref())
             .map(|(at, image)| (image, at, geometry.pointer));
-        for area in areas.into_iter().flat_map(screen::strips) {
+        for area in areas.iter().copied().flat_map(screen::strips) {
             if let Some((x, y, image)) = render::compose(&self.frame, area, shown) {
                 display.show_at(&image, x, y);
             }
         }
         // After the screen itself, which must not wait for its copies.
-        display.mirror(&self.frame, &changed);
+        self.mirror(display, &areas, shown);
+    }
+
+    /// Copy `areas` to the other screens, with the pointer, which is only
+    /// in the frame meanwhile.
+    fn mirror(
+        &mut self,
+        display: &mut screen::Screen,
+        areas: &[Rect],
+        pointer: Option<(&Image, (i32, i32), u32)>,
+    ) {
+        if areas.is_empty() || display.mirrored() == 0 {
+            return;
+        }
+        let under = pointer.and_then(|(image, (x, y), size)| {
+            let under = self.frame.region(x, y, size, size)?;
+            self.frame.draw_fit(image, x, y, size, size);
+            Some((x, y, under))
+        });
+        display.mirror(&self.frame, areas);
+        if let Some((x, y, under)) = under {
+            let (w, h) = (under.width(), under.height());
+            self.frame.draw_fit(&under, x, y, w, h);
+        }
     }
 }
 

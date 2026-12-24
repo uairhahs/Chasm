@@ -84,12 +84,27 @@ fn draws_the_background_colour_and_each_entry_icon_in_its_tile() {
 
 #[test]
 fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
+    one_pointer("draw-pointer", "", false);
+}
+
+/// Whoever looks at the second screen uses the mouse there.
+#[test]
+fn the_pointer_is_on_the_second_screen_too() {
+    one_pointer("draw-pointer-second", "resolution 1024 768\n", true);
+}
+
+/// Move the mouse and count the pointers on the first or the `second`
+/// screen, which shows the first at its own size.
+fn one_pointer(name: &str, top: &str, second: bool) {
     const MAGENTA: [u8; 4] = [255, 0, 255, 255];
-    let scratch = Scratch::new("draw-pointer");
+    let scratch = Scratch::new(name);
     let config = "timeout 0\nenable_mouse\nicons_dir /EFI/icons\nscreen_rgb 21 18 23\nmenuentry A {\n    loader /x.efi\n}\n";
     let esp = Esp::new()
         .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
-        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{config}"))
+        .file(
+            "EFI/BOOT/config.conf",
+            format!("scanfor manual\n{top}{config}"),
+        )
         .file("EFI/icons/mouse.png", png_solid(16, 16, MAGENTA))
         .copy(
             "EFI/BOOT/drivers_x64/UsbMouseDxe.efi",
@@ -100,6 +115,7 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
         &esp,
         Options {
             usb_mouse: true,
+            second_screen: second,
             ..Options::default()
         },
     );
@@ -118,12 +134,19 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
     // Chasm ignores pointer input for its first 300 ms of menu and shows
     // the pointer only after 40 px of movement; on a slow host both moves
     // of a fixed pair can fall in that window. Move until it shows.
+    let shoot = |vm: &mut Vm| {
+        if second {
+            vm.second_screenshot(&scratch)
+        } else {
+            vm.screenshot(&scratch)
+        }
+    };
     let start = std::time::Instant::now();
     let mut step = 40;
     let shown = loop {
         vm.input(&[&rel("x", step), &rel("y", step)]);
         std::thread::sleep(Duration::from_millis(300));
-        if let Some(shot) = vm.screenshot(&scratch)
+        if let Some(shot) = shoot(&mut vm)
             && magenta(&shot) > 0
         {
             break shot;
@@ -134,15 +157,23 @@ fn moving_the_pointer_leaves_exactly_one_pointer_on_screen() {
         );
         step = -step;
     };
-    let size = (
-        i32::try_from(shown.width).unwrap(),
-        i32::try_from(shown.height).unwrap(),
-    );
+    let size = if second {
+        (1024, 768)
+    } else {
+        (
+            i32::try_from(shown.width).unwrap(),
+            i32::try_from(shown.height).unwrap(),
+        )
+    };
     let pointer = (layout(size, 1, 0, None).pointer.pow(2)) as usize;
     // Moving again must leave exactly one pointer: none left behind.
     vm.input(&[&rel("x", -90), &rel("y", -90)]);
-    let shot = screen_until(&mut vm, &scratch, |s| magenta(s) == pointer);
-    assert_eq!(magenta(&shot), pointer);
+    let start = Instant::now();
+    let mut count = 0;
+    while count != pointer && start.elapsed() < Duration::from_secs(20) {
+        count = shoot(&mut vm).map_or(0, |s| magenta(&s));
+    }
+    assert_eq!(count, pointer);
 }
 
 /// Two entries with icons; `bravo_loader` is Bravo's loader, chosen by a
