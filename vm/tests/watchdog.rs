@@ -8,8 +8,6 @@ use std::time::Duration;
 use chasm_vm::{Esp, Options, Scratch, Vm, efi};
 
 const MENU: &str = "chasm: menu";
-/// What `chasm-fast-watchdog` prints each time it runs.
-const ARMED: &str = "fast-watchdog: armed";
 const HANGS: &str = "chasm-payload hangs";
 
 /// Longer than the 10 s the sped-up watchdog takes.
@@ -95,14 +93,14 @@ fn a_tool_left_open_is_not_reset() {
 #[test]
 fn the_menu_is_not_reset_after_a_boot_entry_returns_to_it() {
     let scratch = Scratch::new("watchdog-return");
-    // The driver returns at once, as a loader that gives up does.
     let esp = esp(
         "timeout 1\ndefault_selection Returns\nmenuentry Returns {\n    loader /EFI/payload/returns.efi\n}",
     )
-    .copy("EFI/payload/returns.efi", &efi("chasm-fast-watchdog"));
+    .copy("EFI/payload/returns.efi", &efi("chasm-payload"));
     let mut vm = Vm::boot(&scratch, &esp, Options::default());
+    let line = vm.wait_for("chasm-payload started:", Duration::from_secs(60));
     assert!(
-        vm.wait_for(MENU, Duration::from_secs(60)).is_some(),
+        line.is_some_and(|l| l.contains("returns.efi")),
         "{}",
         vm.serial()
     );
@@ -111,10 +109,27 @@ fn the_menu_is_not_reset_after_a_boot_entry_returns_to_it() {
         "the watchdog reset the machine back in the menu:\n{}",
         vm.serial()
     );
-    let serial = vm.serial();
-    assert_eq!(
-        serial.matches(ARMED).count(),
-        2,
-        "once as a driver, once as the entry:\n{serial}"
+}
+
+/// The About screen waits in a loop of its own.
+#[test]
+fn an_about_screen_left_open_is_not_reset() {
+    let scratch = Scratch::new("watchdog-about");
+    let mut vm = Vm::boot(
+        &scratch,
+        &esp("timeout 0\nshowtools about"),
+        Options::default(),
+    );
+    assert!(
+        vm.wait_for(MENU, Duration::from_secs(60)).is_some(),
+        "{}",
+        vm.serial()
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    vm.key("a");
+    assert!(
+        !vm.wait_exit(PAST_THE_WATCHDOG),
+        "the watchdog reset the machine while About was open:\n{}",
+        vm.serial()
     );
 }

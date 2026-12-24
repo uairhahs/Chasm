@@ -285,3 +285,36 @@ fn f10_saves_what_is_on_screen_as_a_png() {
     assert_eq!(at(ax, ay), [200, 0, 0], "Alpha's icon");
     assert_eq!(at(bx, by), shot.pixel(bx, by), "Bravo's tile as on screen");
 }
+
+/// A laptop with a dock, or a machine with two graphics cards: someone may
+/// be looking at either screen.
+#[test]
+fn the_menu_is_on_both_screens() {
+    let scratch = Scratch::new("draw-two-screens");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", format!("scanfor manual\n{CONFIG}"))
+        .copy("EFI/payload/a.efi", &efi("chasm-payload"));
+    let options = Options {
+        second_screen: true,
+        ..Options::default()
+    };
+    let mut vm = Vm::boot(&scratch, &esp, options);
+    assert!(
+        vm.wait_for("chasm: menu", Duration::from_secs(30))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    let first = vm.screenshot(&scratch).expect("first screen");
+    let second = vm.second_screenshot(&scratch).expect("second screen");
+    let shown = |s: &Screen| (s.width, s.height, s.pixel(2, 2) == BG);
+    assert!(
+        shown(&first).2 && shown(&second).2,
+        "first {:?}, second {:?}\n{}",
+        shown(&first),
+        shown(&second),
+        vm.serial()
+    );
+}

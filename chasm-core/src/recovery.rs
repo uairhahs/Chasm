@@ -5,6 +5,8 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write;
 
 /// How this start goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,4 +125,74 @@ pub fn stage(marker: &[u8]) -> &str {
         .ok()
         .and_then(|m| m.split_once(' '))
         .map_or("?", |(_, stage)| stage)
+}
+
+/// A driver's file, as its directory lists it: another size or time means
+/// another file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriverFile {
+    pub name: String,
+    pub size: u64,
+    pub modified: u64,
+}
+
+/// Starts in a row that must stop in a driver before normal starts leave it
+/// out as well. One could be someone switching the machine off.
+const STRIKES: u8 = 2;
+
+/// The drivers that Chasm stopped in, kept in `vars\BadDrivers`: a line
+/// each with strikes, size, time and name.
+#[derive(Debug, Default)]
+pub struct BadDrivers(Vec<(u8, DriverFile)>);
+
+impl BadDrivers {
+    /// Lines that make no sense are dropped.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let line = |line: &str| {
+            let mut words = line.splitn(4, ' ');
+            Some((
+                words.next()?.parse().ok()?,
+                DriverFile {
+                    size: words.next()?.parse().ok()?,
+                    modified: words.next()?.parse().ok()?,
+                    name: words.next()?.into(),
+                },
+            ))
+        };
+        Self(text.lines().filter_map(line).collect())
+    }
+
+    #[must_use]
+    pub fn encode(&self) -> String {
+        self.0.iter().fold(String::new(), |mut text, (n, f)| {
+            // Writing to a `String` can't fail.
+            let _ = writeln!(text, "{n} {} {} {}", f.size, f.modified, f.name);
+            text
+        })
+    }
+
+    /// Whether normal starts leave `file` out.
+    #[must_use]
+    pub fn contains(&self, file: &DriverFile) -> bool {
+        self.0.iter().any(|(n, f)| f == file && *n >= STRIKES)
+    }
+
+    /// The last start stopped in `file`.
+    pub fn strike(&mut self, file: &DriverFile) {
+        let strikes = self
+            .0
+            .iter()
+            .find(|(_, f)| f == file)
+            .map_or(0, |(n, _)| *n);
+        self.0.retain(|(_, f)| f.name != file.name);
+        self.0.push((strikes.saturating_add(1), file.clone()));
+    }
+
+    /// `file` loaded well. Whether it had a strike.
+    pub fn clear(&mut self, file: &DriverFile) -> bool {
+        let before = self.0.len();
+        self.0.retain(|(_, f)| f.name != file.name);
+        self.0.len() != before
+    }
 }

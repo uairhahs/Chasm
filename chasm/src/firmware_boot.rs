@@ -9,13 +9,13 @@ use alloc::vec::Vec;
 
 use chasm_core::bootnext::{self, LoadOption};
 use uefi::boot;
-use uefi::fs::FileSystem;
 use uefi::proto::device_path::DevicePath;
 use uefi::proto::device_path::build::{self, DevicePathBuilder};
 use uefi::proto::loaded_image::LoadedImage;
-use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::runtime::{self, VariableAttributes, VariableVendor};
 use uefi::{CString16, Handle, cstr16};
+
+use crate::files::Files;
 
 /// The file (in chasm's `vars` directory) holding a `Boot####` entry chasm
 /// created, so the next start removes it again.
@@ -41,11 +41,10 @@ pub struct Prepared {
 /// one (described as `title`) when the firmware has none.
 ///
 /// `open` is chasm's own file system when `volume` is the volume chasm was
-/// loaded from: chasm holds that one open, so opening it again exclusively
-/// is refused (`ACCESS_DENIED`).
+/// loaded from, which chasm has open already.
 pub fn prepare(
     volume: Handle,
-    open: Option<&mut FileSystem>,
+    open: Option<&mut Files>,
     loader: &str,
     title: &str,
 ) -> Result<Prepared, String> {
@@ -54,9 +53,8 @@ pub fn prepare(
     let exists = if let Some(fs) = open {
         fs.try_exists(name.as_ref()).unwrap_or(false)
     } else {
-        let sfs = boot::open_protocol_exclusive::<SimpleFileSystem>(volume)
-            .map_err(|e| format!("volume: {e}"))?;
-        FileSystem::new(sfs)
+        Files::open(volume)
+            .map_err(|e| format!("volume: {e}"))?
             .try_exists(name.as_ref())
             .unwrap_or(false)
     };
@@ -124,7 +122,7 @@ fn boot_entries() -> Vec<(u16, LoadOption)> {
 
 /// The volume's device path with `file` appended, as bytes.
 fn device_path(volume: Handle, file: &CString16) -> Result<Vec<u8>, String> {
-    let path = boot::open_protocol_exclusive::<DevicePath>(volume).map_err(|e| format!("{e}"))?;
+    let path = crate::shared::open::<DevicePath>(volume).map_err(|e| format!("{e}"))?;
     let mut storage = Vec::new();
     let mut builder = DevicePathBuilder::with_vec(&mut storage);
     for node in path.node_iter() {
@@ -151,10 +149,8 @@ pub fn cancel() {
 
 /// The handle of the filesystem chasm was started from.
 pub fn own_volume() -> Option<Handle> {
-    let image = boot::open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(
-        boot::image_handle(),
-    )
-    .ok()?;
+    let image =
+        crate::shared::open::<uefi::proto::loaded_image::LoadedImage>(boot::image_handle()).ok()?;
     image.device()
 }
 
@@ -237,7 +233,7 @@ struct Done {
 
 fn put_chasm_first() -> Result<Done, String> {
     let (volume, loader) = {
-        let image = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())
+        let image = crate::shared::open::<LoadedImage>(boot::image_handle())
             .map_err(|e| format!("Chasm's loaded image: {e}"))?;
         let volume = image.device().ok_or("Chasm's volume is unknown")?;
         let file = image.file_path().ok_or("Chasm's file path is unknown")?;

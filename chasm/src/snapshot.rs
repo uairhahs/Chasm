@@ -38,7 +38,7 @@ pub fn hand_over(subvol: Option<&str>, notes: &mut Vec<String>) {
 /// Extend PCR 12 with `data` and log it as an `EV_IPL` event.
 fn measure(data: &[u8]) -> Result<(), String> {
     let handle = boot::get_handle_for_protocol::<Tcg>().map_err(|_| "no TPM")?;
-    let mut tcg = boot::open_protocol_exclusive::<Tcg>(handle).map_err(|e| format!("{e}"))?;
+    let mut tcg = crate::shared::open::<Tcg>(handle).map_err(|e| format!("{e}"))?;
     let event = PcrEventInputs::new_in_box(PcrIndex(12), EventType::IPL, data)
         .map_err(|e| format!("{e}"))?;
     tcg.hash_log_extend_event(HashLogExtendEventFlags::empty(), data, &event)

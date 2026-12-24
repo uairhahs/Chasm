@@ -474,6 +474,10 @@ pub struct Options {
     pub secure_boot: bool,
     /// Screen resolution offered to the firmware (EDID); QEMU's default otherwise.
     pub resolution: Option<(u32, u32)>,
+    /// No graphics adapter at all: only the serial console.
+    pub no_graphics: bool,
+    /// A second graphics adapter with a screen of its own.
+    pub second_screen: bool,
     /// Let a firmware reset restart the VM (NVRAM kept) instead of ending QEMU.
     pub allow_reset: bool,
     /// Keep the NVRAM (`vars.fd`) a previous boot in the same scratch left.
@@ -583,10 +587,7 @@ impl Vm {
         if options.usb_mouse {
             cmd.args(["-device", "usb-mouse,bus=xhci.0"]);
         }
-        if let Some((w, h)) = options.resolution {
-            cmd.args(["-vga", "none", "-device"])
-                .arg(format!("VGA,edid=on,xres={w},yres={h},vgamem_mb=64"));
-        }
+        graphics(&mut cmd, options);
         if options.usb_tablet {
             cmd.args(["-device", "usb-tablet,bus=xhci.0"]);
         }
@@ -867,10 +868,19 @@ impl Vm {
     /// Take a screenshot (QMP `screendump`, PPM).
     #[must_use]
     pub fn screenshot(&mut self, scratch: &Scratch) -> Option<Screen> {
+        self.screendump(scratch, "")
+    }
+
+    /// A screenshot of the `second_screen`.
+    pub fn second_screenshot(&mut self, scratch: &Scratch) -> Option<Screen> {
+        self.screendump(scratch, r#","device":"second""#)
+    }
+
+    fn screendump(&mut self, scratch: &Scratch, device: &str) -> Option<Screen> {
         let file = scratch.path().join("screen.ppm");
         let _ = std::fs::remove_file(&file);
         self.qmp(&format!(
-            r#"{{"execute":"screendump","arguments":{{"filename":"{}"}}}}"#,
+            r#"{{"execute":"screendump","arguments":{{"filename":"{}"{device}}}}}"#,
             file.display()
         ));
         let bytes = std::fs::read(&file).ok()?;
@@ -1100,6 +1110,20 @@ fn enroll(vars: &Path) {
     }
     cmd.arg("--add-db").arg(OWNER).arg(vendor_key().1);
     run(cmd.args(["--secure-boot", "--no-microsoft"]));
+}
+
+/// The VM's graphics adapter: QEMU's own, one of a given size, or none.
+fn graphics(cmd: &mut Command, options: Options) {
+    if options.no_graphics || options.resolution.is_some() {
+        cmd.args(["-vga", "none"]);
+    }
+    if options.second_screen {
+        cmd.args(["-device", "secondary-vga,id=second"]);
+    }
+    if let Some((w, h)) = options.resolution {
+        cmd.arg("-device")
+            .arg(format!("VGA,edid=on,xres={w},yres={h},vgamem_mb=64"));
+    }
 }
 
 /// The VM's NVRAM, `vars.fd` in `scratch`: fresh from the template (with
