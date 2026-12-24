@@ -10,6 +10,7 @@ use core::fmt::Write;
 
 use chasm_core::builtin;
 use chasm_core::menu::{Item, Menu};
+use chasm_core::recovery::SAFE_TITLE;
 use chasm_core::textmenu::{Block, Page, changed, layout};
 use uefi::proto::console::text::{Color, Output};
 use uefi::system;
@@ -55,7 +56,7 @@ impl TextMenu {
         });
         let error = self.error.take();
         let note = error.as_deref().or_else(|| {
-            recovery::safe().then_some("Safe start: the last start did not finish (see chasm.log)")
+            recovery::safe().then_some("The last start did not finish (see chasm.log)")
         });
         let all: Vec<&str> = look
             .titles
@@ -76,7 +77,11 @@ impl TextMenu {
             }
         } else {
             Page {
-                title: "Chasm",
+                title: if recovery::safe() {
+                    SAFE_TITLE
+                } else {
+                    "Chasm"
+                },
                 note,
                 rows: &all,
                 selected: Some(match menu.selected() {

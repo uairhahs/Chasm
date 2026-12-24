@@ -315,6 +315,9 @@ pub struct Theme {
     pub font_advances: Option<Vec<u32>>,
     /// Mouse pointer, drawn at pointer size with its top-left at the cursor.
     pub pointer: Option<Image>,
+    /// A line above the entries that says what kind of menu this is, such
+    /// as [`crate::recovery::SAFE_TITLE`].
+    pub title: Option<&'static str>,
 }
 
 /// Cells in a font strip: ASCII 32..=126 plus one for anything else.
@@ -645,6 +648,14 @@ pub fn render_area(fb: &mut Image, layout: &Layout, theme: &Theme, scene: &Scene
         return;
     };
     background(fb, theme, clip);
+    if let (Some(font), Some(title)) = (Text::of(theme), theme.title) {
+        // The built-in wordmark is centred above the entries: go halfway
+        // between its middle and them.
+        let row = layout.entries.first().or(layout.tools.first());
+        let y = row.map_or(0, |r| r.y * 3 / 4) - line_height(font.strip) / 2;
+        let at = (to_i32(fb.width) / 2, y.max(0));
+        draw_text(fb, font, title, at, ink_for(theme.screen_rgb), clip);
+    }
     if let Some(sub) = &scene.submenu {
         render_submenu(fb, layout, theme, sub, clip);
         if scene.notice {

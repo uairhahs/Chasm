@@ -169,7 +169,7 @@ fn a_safe_start_that_stopped_at_the_screen_gets_a_text_menu_and_its_drivers() {
     assert!(shows(&vm, "> Alpha"), "{}", vm.serial());
     assert!(vm.serial().contains("  Bravo"), "{}", vm.serial());
     assert!(vm.serial().contains("loaded driver"), "{}", vm.serial());
-    assert!(vm.serial().contains("Safe start: "), "{}", vm.serial());
+    assert!(vm.serial().contains("Chasm: Safe Mode"), "{}", vm.serial());
     std::thread::sleep(Duration::from_millis(500));
 
     // Down goes to the next row, and leaves the others alone.

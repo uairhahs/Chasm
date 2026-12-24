@@ -8,6 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+/// What the menu of a safe start is called, so nobody wonders where their
+/// theme or mouse went.
+pub const SAFE_TITLE: &str = "Chasm: Safe Mode";
+
 /// How this start goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
