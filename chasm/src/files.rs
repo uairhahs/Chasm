@@ -8,6 +8,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::{Deref, DerefMut};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use uefi::fs::FileSystem;
 use uefi::proto::media::file::{File, FileAttribute, FileInfo, FileMode, RegularFile};
@@ -17,6 +18,13 @@ use uefi::{CString16, Handle};
 /// The most asked for in one read, as in Linux's EFI stub: some firmware
 /// fails on bigger ones.
 const CHUNK: usize = 1 << 20;
+
+/// Bytes read from files so far, for the log.
+static READ: AtomicU64 = AtomicU64::new(0);
+
+pub fn bytes_read() -> u64 {
+    READ.load(Ordering::Relaxed)
+}
 
 /// A volume Chasm holds open: the `uefi` crate's `FileSystem`, except that
 /// [`Files::read`] reads all of a file.
@@ -37,6 +45,12 @@ impl Files {
     pub fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
         let mut file = open_file(self.volume, path)?;
         read_all(&mut file).map_err(|e| format!("{path}: {e}"))
+    }
+
+    /// The first `len` bytes of `path`, or all of it if it is shorter.
+    pub fn head(&mut self, path: &str, len: usize) -> Result<Vec<u8>, String> {
+        let mut file = open_file(self.volume, path)?;
+        read_up_to(&mut file, len).map_err(|e| format!("{path}: {e}"))
     }
 }
 
@@ -94,6 +108,7 @@ pub fn read_up_to(file: &mut RegularFile, len: usize) -> Result<Vec<u8>, String>
             Err(e) => return Err(format!("read: {}", e.status())),
         }
     }
+    READ.fetch_add(have as u64, Ordering::Relaxed);
     bytes.truncate(have);
     Ok(bytes)
 }

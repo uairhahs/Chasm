@@ -16,7 +16,7 @@ use uefi::runtime::Time;
 
 use crate::clock;
 use crate::disks::{self, Kind};
-use crate::files::{read_all, read_up_to};
+use crate::files::{bytes_read, read_all, read_up_to};
 
 /// A volume opened by its own `SimpleFileSystem` (any but Chasm's own).
 /// The protocol stays open while its root directory is in use.
@@ -120,6 +120,10 @@ impl Files for Own<'_> {
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
         self.0.read(&format!("\\{path}")).ok()
     }
+
+    fn head(&mut self, path: &str, len: usize) -> Option<Vec<u8>> {
+        self.0.head(&format!("\\{path}"), len).ok()
+    }
 }
 
 /// The menu: manual entries and scanned loaders in `scanfor` order.
@@ -139,6 +143,7 @@ pub fn entries(
     let connected = clock::ticks();
     let disks = disks::list();
     let listed = clock::ticks();
+    let read = bytes_read();
     let entries = entries_on(&disks, fs, config, own_dir, notes);
     if let (Some(a), Some(b), Some(c), Some(d)) = (began, connected, listed, clock::ticks()) {
         let ms = |from: u64, to: u64| {
@@ -146,10 +151,11 @@ pub fn entries(
             clock::ms(us.unwrap_or(0))
         };
         notes.push(format!(
-            "scan: controllers {}, volumes {}, loaders {}",
+            "scan: controllers {}, volumes {}, loaders {} ({} KiB read)",
             ms(a, b),
             ms(b, c),
-            ms(c, d)
+            ms(c, d),
+            (bytes_read() - read) / 1024
         ));
     }
     entries

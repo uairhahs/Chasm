@@ -149,3 +149,27 @@ fn the_log_says_how_long_each_controller_took() {
     }
     eprintln!("{log}");
 }
+
+/// NixOS keeps its initrds on Chasm's own partition as `.efi` files. Only
+/// the start of a file says whether it is a program: reading all of them
+/// took 2 s on one desktop.
+#[test]
+fn big_files_that_are_no_programs_are_not_read_whole() {
+    let scratch = Scratch::new("scan-big-file");
+    let esp = Esp::new()
+        .copy("EFI/BOOT/BOOTX64.EFI", &efi("chasm"))
+        .file("EFI/BOOT/config.conf", "timeout 1\n")
+        .copy("EFI/ubuntu/grubx64.efi", &efi("chasm-payload"))
+        .file("EFI/nixos/initrd.efi", vec![0x55; 8 << 20]);
+    let mut vm = Vm::boot(&scratch, &esp, Options::default());
+    vm.wait_exit(Duration::from_secs(40));
+    let log = chasm_vm::read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    let kib: u64 = log
+        .split(" KiB read)")
+        .next()
+        .and_then(|before| before.rsplit('(').next())
+        .and_then(|kib| kib.parse().ok())
+        .unwrap_or_else(|| panic!("the log doesn't say how much was read: {log}"));
+    assert!(kib < 1024, "{kib} KiB read: {log}");
+}
