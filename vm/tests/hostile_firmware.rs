@@ -15,7 +15,7 @@ fn esp(fault: Option<&str>, top: &str) -> Esp {
         .file(
             "EFI/BOOT/config.conf",
             format!(
-                "scanfor manual\n{top}\ntimeout 2\ndefault_selection Bravo\nmenuentry Alpha {{\n    loader /EFI/payload/a.efi\n}}\nmenuentry Bravo {{\n    loader /EFI/payload/b.efi\n}}\n"
+                "scanfor manual\ntimeout 2\n{top}\ndefault_selection Bravo\nmenuentry Alpha {{\n    loader /EFI/payload/a.efi\n}}\nmenuentry Bravo {{\n    loader /EFI/payload/b.efi\n}}\n"
             ),
         )
         .copy("EFI/payload/a.efi", &payload)
@@ -182,4 +182,36 @@ fn a_screen_that_hangs() {
     let mut vm = Vm::reboot(&scratch, options);
     boots_the_default(&mut vm);
     assert!(vm.serial().contains("> Bravo"), "{}", vm.serial());
+}
+
+/// Seen by systemd-boot (`console_key_read`): the console never has a key,
+/// but the keyboards do.
+#[test]
+fn a_console_without_keys() {
+    let scratch = Scratch::new("hostile-keyboard-dead");
+    let mut vm = Vm::boot(
+        &scratch,
+        &esp(Some("keyboard-dead"), "timeout 0\n"),
+        Options::default(),
+    );
+    assert!(
+        vm.wait_for("chasm: menu", Duration::from_secs(30))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+    // From Bravo to Alpha: each key must count, and count once.
+    std::thread::sleep(Duration::from_secs(1));
+    vm.key("left");
+    std::thread::sleep(Duration::from_millis(500));
+    vm.key("ret");
+    let line = vm.wait_for(STARTED, Duration::from_secs(10));
+    assert!(
+        line.is_some_and(|l| l.contains(r"\EFI\payload\a.efi")),
+        "{}",
+        vm.serial()
+    );
+    vm.wait_exit(Duration::from_secs(10));
+    let log = chasm_log(&scratch);
+    assert!(log.contains("the console gave no keys"), "{log}");
 }
