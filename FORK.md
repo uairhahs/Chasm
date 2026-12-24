@@ -89,9 +89,9 @@ workflows.
 Each step was one commit (or a short series) and left the tree building
 and tested.
 
-1. **Froze the C fork.** Branch `refindplus` and tag `c-chasm-final` mark
-   the last commit that builds the C Chasm. That branch keeps upstream's
-   history and the `-chasmN` builds; it gets no new work.
+1. **Froze the C fork.** Tag `c-chasm-final` marks the last commit that
+   builds the C Chasm, with upstream's history and the `-chasmN` builds. The
+   `refindplus` branch at the same commit was deleted on 2026-12-24.
 2. **Cut the tests loose from the C tree.**
    - `chasm-core/tests/tokens.rs` used to read `Main/config.c` for
      RefindPlus's token list. It reads a fixture now,
@@ -169,7 +169,7 @@ Made 2026-12-15.
    tokens it doesn't know, so a config stays usable by both.
 3. **History: kept.** The default branch keeps upstream's history, so
    `git blame` still reaches RefindPlus for ported behaviour, and the
-   `refindplus` branch and `c-chasm-final` tag mark where the C fork ends.
+   `c-chasm-final` tag marks where the C fork ends.
 4. **Publishing: not yet.** No crates.io release and no release binaries
    until Chasm has a longer record on real hardware. The repository and
    its Nix flake are the only way to get it for now.

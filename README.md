@@ -50,7 +50,7 @@ don't report problems with Chasm to them.
   use rEFInd or RefindPlus.
 - **Licence:** GPL-3.0-or-later (`LICENSE.txt`). Credits: [`CREDITS.md`](CREDITS.md).
 - **History:** the C fork of RefindPlus (RefindPlus plus a menu-timeout fix) ends at the tag
-  `c-chasm-final` and lives on the `refindplus` branch. [`FORK.md`](FORK.md) explains the split.
+  `c-chasm-final`. [`FORK.md`](FORK.md) explains the split.
 
 <p align="center">
   <img src="docs/assets/screenshots/menu.png" alt="Chasm's menu in its built-in theme: Linux, Windows and an unknown loader, the tools row (About, Restart, Shutdown, Exit) and the selected entry's title" width="49%">
