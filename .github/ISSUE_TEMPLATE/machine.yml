@@ -1,0 +1,43 @@
+name: A machine Chasm doesn't work on
+description: It hangs, resets, stays blank, is slow, or misses an operating system.
+title: "[machine] "
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what happened instead. A photo of the screen helps.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: chasm.log
+      description: >
+        It is next to Chasm on the EFI system partition or USB stick, and is
+        written when Chasm starts something. After a hang or a panic, start
+        Chasm again: the next log says where the last start stopped. It names
+        your firmware, mainboard, disks and boot entries. It has no serial
+        numbers, but look through it and remove what you don't want public.
+      render: text
+  - type: textarea
+    id: config
+    attributes:
+      label: config.conf
+      description: Only if it isn't the one from the USB image. Remove anything private, such as kernel options.
+      render: text
+  - type: dropdown
+    id: other
+    attributes:
+      label: Does rEFInd, RefindPlus or systemd-boot work on this machine?
+      options:
+        - I haven't tried
+        - "Yes"
+        - "No"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Chasm version
+      description: On the About screen, or the first line of chasm.log.

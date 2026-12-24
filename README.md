@@ -156,6 +156,19 @@ Lints: `cargo clippy` (pedantic, `-D warnings`) with `--all-targets` for the hos
 Pull requests go to `dev`, the default branch. `main` takes changes only by merging `dev` into it,
 so `main` is what has been tried; follow `main` to install, `dev` for the latest.
 
+## Try it from a USB stick
+
+This starts Chasm without installing it. It lists what is on the computer's disks and waits.
+
+1. `nix build github:uairhahs/chasm#usb-image` makes `result/chasm-usb.img`.
+2. Write it to a stick, which erases the stick: `sudo dd if=result/chasm-usb.img of=/dev/sdX bs=4M
+conv=fsync`, with your stick's name for `sdX`.
+3. Start the computer from the stick. The image isn't signed, so Secure Boot has to be off. **If
+   Windows uses BitLocker, have its recovery key ready:** it may ask for it once Secure Boot changes.
+
+Starting something from the menu writes `EFI/BOOT/chasm.log` on the stick. It says which firmware and
+machine it ran on, how long each stage took and what went wrong, without serial numbers.
+
 ## Install
 
 Chasm lives in its own folder, `EFI\chasm\`, with its own `config.conf` (same name and format as

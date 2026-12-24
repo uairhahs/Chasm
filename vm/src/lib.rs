@@ -189,6 +189,8 @@ pub struct Esp {
     gpt: Option<String>,
     /// Chasm's BIOS boot code installed, for a BIOS machine (`Esp::bios`).
     bios: bool,
+    /// A finished disk image to use as it is (`Esp::disk_image`).
+    disk_image: Option<PathBuf>,
     /// Formatted with 4096-byte sectors (`Esp::big_sectors`).
     big_sectors: bool,
 }
@@ -197,6 +199,15 @@ impl Esp {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A copy of the finished disk image `path`, without other files.
+    #[must_use]
+    pub fn disk_image(path: &Path) -> Self {
+        Self {
+            disk_image: Some(path.to_owned()),
+            ..Self::default()
+        }
     }
 
     /// Add a file.
@@ -249,6 +260,10 @@ impl Esp {
 
     fn image(&self, scratch: &Scratch) -> PathBuf {
         let img = scratch.path().join("esp.img");
+        if let Some(image) = &self.disk_image {
+            std::fs::write(&img, std::fs::read(image).unwrap()).unwrap();
+            return img;
+        }
         match &self.gpt {
             None => self.fat(&img, &scratch.path().join("staged"), None),
             Some(guid) => {
@@ -517,7 +532,11 @@ impl Firmware {
 }
 
 /// Build one of the flake's packages.
-fn flake_package(name: &str) -> PathBuf {
+///
+/// # Panics
+/// If `nix` is missing or the build fails.
+#[must_use]
+pub fn flake_package(name: &str) -> PathBuf {
     let out = Command::new("nix")
         .args(["build", "--no-link", "--print-out-paths", name])
         .current_dir(workspace())
