@@ -96,7 +96,6 @@ the code under test.
 - [x] Screen mode: the largest width + height by default (as RefindPlus), `resolution W H` exact match, `resolution N` mode number (counting working modes only, because the uefi crate's mode list skips failed queries; RefindPlus also reads a mode's info before checking its query succeeded). OVMF offers no 3200x2000; the preview test runs at 4096x2160, the same x2 icon scaling
 - [x] Pointer moves repaint only the old and new pointer squares (a full redraw at 3200x2000 measured 21 ms on the dev machine's CPU before the blit); full redraws only when the selection or countdown changes. VM test counts pointer pixels after two moves (fails with two pointers if the restore is skipped)
 - [ ] Real-hardware trial on the laptop
-- Note: zune-png 0.5.2 has a future-incompatibility warning in its own SIMD code (rust-lang/rust#117938); upstream's to fix
 
 ## Firmware reports
 
