@@ -14,6 +14,7 @@ use uefi::proto::media::file::{Directory, File, FileAttribute, FileInfo, FileMod
 use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::runtime::Time;
 
+use crate::clock;
 use crate::disks::{self, Kind};
 use crate::files::{read_all, read_up_to};
 
@@ -129,15 +130,40 @@ pub fn entries(
     own_dir: &str,
     notes: &mut Vec<String>,
 ) -> Vec<MenuEntry> {
+    if config.scanfor.iter().all(|s| *s == ScanFor::Manual) {
+        return entries_on(&[], fs, config, own_dir, notes);
+    }
+    let began = clock::ticks();
+    // A firmware on a fast start-up path may leave disks unconnected.
+    crate::pci::connect_storage_controllers(notes);
+    let connected = clock::ticks();
+    let disks = disks::list();
+    let listed = clock::ticks();
+    let entries = entries_on(&disks, fs, config, own_dir, notes);
+    if let (Some(a), Some(b), Some(c), Some(d)) = (began, connected, listed, clock::ticks()) {
+        let ms = |from: u64, to: u64| {
+            let us = to.saturating_sub(from).checked_div(clock::ticks_per_us());
+            clock::ms(us.unwrap_or(0))
+        };
+        notes.push(format!(
+            "scan: controllers {}, volumes {}, loaders {}",
+            ms(a, b),
+            ms(b, c),
+            ms(c, d)
+        ));
+    }
+    entries
+}
+
+/// [`entries`], given the volumes to scan.
+fn entries_on(
+    disks: &[disks::Disk],
+    fs: &mut crate::files::Files,
+    config: &Config,
+    own_dir: &str,
+    notes: &mut Vec<String>,
+) -> Vec<MenuEntry> {
     let rules = rules(config);
-    let wants_scan = config.scanfor.iter().any(|s| *s != ScanFor::Manual);
-    let disks = if wants_scan {
-        // A firmware on a fast start-up path may leave disks unconnected.
-        crate::pci::connect_storage_controllers();
-        disks::list()
-    } else {
-        Vec::new()
-    };
     let own = crate::firmware_boot::own_volume();
     let mut out = Vec::new();
     let mut manual_done = false;

@@ -129,3 +129,23 @@ fn a_nixos_style_esp_boots_its_newest_generation() {
         vm.serial()
     );
 }
+
+/// One controller can hold up the whole start, as one desktop's did for 2 s:
+/// the log says which.
+#[test]
+fn the_log_says_how_long_each_controller_took() {
+    let (scratch, mut vm) = boot("scan-timings", "timeout 1\n");
+    vm.wait_exit(Duration::from_secs(40));
+    let log = chasm_vm::read_from_image(&scratch.path().join("esp.img"), "EFI/BOOT/chasm.log")
+        .map_or_else(String::new, |b| String::from_utf8_lossy(&b).into_owned());
+    // q35 has a SATA controller, and the harness adds a USB one.
+    for part in [
+        "note: scan: SATA controller took ",
+        "note: scan: USB controller took ",
+        "note: scan: SATA ports ",
+        "note: scan: controllers ",
+    ] {
+        assert!(log.contains(part), "no {part:?}: {log}");
+    }
+    eprintln!("{log}");
+}
