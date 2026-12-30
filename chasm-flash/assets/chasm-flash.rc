@@ -1,0 +1,28 @@
+#include <winver.h>
+
+// GPUI shows icon 1 on the window.
+1 ICON "chasm.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Chasm Flash"
+      VALUE "FileVersion", "0.3.0"
+      VALUE "ProductName", "Chasm"
+      VALUE "ProductVersion", "0.3.0"
+      VALUE "LegalCopyright", "GPL-3.0-or-later"
+      VALUE "OriginalFilename", "chasm-flash.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

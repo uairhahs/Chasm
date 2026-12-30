@@ -4,14 +4,16 @@ members = [
   "chasm-core",
   "chasm",
   "chasm-snapshots",
+  "chasm-install",
   "payload",
   "vm",
   "vm/hostile-firmware",
   "vm/fast-watchdog",
 ]
 # chasm and payload only build for x86_64-unknown-uefi; the vm tests build them.
-exclude = ["fuzz"]
-default-members = ["chasm-core", "chasm-snapshots", "vm"]
+# chasm-flash has its own Cargo.lock, so that building Chasm doesn't fetch GPUI.
+exclude = ["fuzz", "chasm-flash"]
+default-members = ["chasm-core", "chasm-snapshots", "chasm-install", "vm"]
 
 [workspace.package]
 version = "0.3.0"

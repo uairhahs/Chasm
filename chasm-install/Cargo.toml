@@ -1,0 +1,31 @@
+[package]
+name = "chasm-install"
+version.workspace = true
+description = "Installs, updates and removes Chasm on a PC's EFI system partition, from Linux or Windows."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+authenticode = { version = "0.7.0", features = ["object"] }
+chasm-core = { path = "../chasm-core" }
+cms = "0.2.3"
+der = "0.7"
+object = { version = "0.41.1", default-features = false, features = ["read_core", "pe", "std"] }
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+x509-cert = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+] }

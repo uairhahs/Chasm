@@ -120,6 +120,8 @@ don't report problems with Chasm to them.
 `chasm-core` (`no_std`, all the logic, host-tested, `#![forbid(unsafe_code)]`; its `builtin/`
 folder holds the built-in theme's SVG sources, the PNGs compiled in and `render.sh`), `chasm` (the
 `x86_64-unknown-uefi` program), `chasm-snapshots` (btrfs snapshot boots, [`SNAPSHOTS.md`](SNAPSHOTS.md)),
+`chasm-install` (installs Chasm on a PC's ESP, from Linux or Windows), `chasm-flash` (its window,
+made with GPUI),
 `bios` (stage 1 for legacy BIOS machines), `payload` (test loaders), `vm` (QEMU + OVMF test
 harness), `nix` (package, NixOS module and tests). Plan, test seams and status: [`PLAN.md`](PLAN.md).
 
@@ -175,6 +177,39 @@ machine it ran on, how long each stage took and what went wrong, without serial 
 Chasm lives in its own folder, `EFI\chasm\`, with its own `config.conf` (same name and format as
 rEFInd's and RefindPlus's). Coming from either: copy your `config.conf` and theme into
 `EFI\chasm\` and fix any absolute `/EFI/refind/...` paths in it.
+
+`chasm-install` does this from the running Linux or Windows (as root or administrator):
+
+```sh
+cargo build --release -p chasm-install
+chasm-install status
+chasm-install install --dry-run chasm.efi   # shows each step, changes nothing
+chasm-install install chasm.efi             # installs, or updates and keeps the earlier build
+chasm-install rollback                      # puts the earlier build back
+chasm-install uninstall
+```
+
+A first install puts Chasm first in the boot order and keeps every other entry; an update changes
+only the program. With Secure Boot on, it warns about a build that the PC's firmware won't start.
+`--key db.key` signs the build with your own key first, on Windows too (`--cert db.pem` if the
+certificate isn't next to it); the firmware has to trust that key already. It leaves NixOS to the module below, and doesn't replace a Chasm that `sbctl`
+signs from its own copy.
+
+`chasm-flash` does the same in a window, and shows each step before you agree to it. On Windows it
+is one portable program: copy it anywhere and start it, and it asks for administrator rights. It
+installs the Chasm built into it, or a `chasm.efi` next to it (your own signed one, for Secure Boot),
+or any you choose. If that version is already installed, it offers to re-flash it. "Choose a key" signs
+the build as `--key` does:
+
+```sh
+cargo build --release --target x86_64-unknown-uefi -p chasm
+CHASM_EFI=$PWD/target/x86_64-unknown-uefi/release/chasm.efi \
+  cargo build --release --manifest-path chasm-flash/Cargo.toml
+```
+
+On Linux, `nix build .#chasm-flash` builds it with `chasm-install`, which it starts through `pkexec`.
+
+By hand:
 
 1. Copy `chasm.efi` to `EFI/chasm/chasm_x64.efi` on the ESP.
 2. Sign it with your Secure Boot keys if Secure Boot is on (e.g. `sbctl sign -s`).

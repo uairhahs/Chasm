@@ -23,6 +23,8 @@ let
       ../chasm-core/builtin/png # the built-in theme, compiled in
       ../chasm-snapshots/Cargo.toml
       ../chasm-snapshots/src
+      ../chasm-install/Cargo.toml
+      ../chasm-install/src
       ../payload
       ../vm/Cargo.toml
       ../vm/src
