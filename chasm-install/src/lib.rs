@@ -9,6 +9,7 @@
 pub mod firmware;
 pub mod platform;
 pub mod session;
+pub mod sign;
 pub mod trust;
 
 use std::fmt;
@@ -132,6 +133,8 @@ impl fmt::Display for Step {
 pub struct Plan {
     pub steps: Vec<Step>,
     pub notes: Vec<String>,
+    /// Why the PC may not start Chasm afterwards.
+    pub warning: Option<String>,
 }
 
 /// Chasm on this machine, as it is now.
@@ -247,18 +250,19 @@ const ALREADY: &str = "this build is already installed";
 /// first in the boot order; one that exists keeps its place unless `first`.
 ///
 /// # Errors
-/// If `build` isn't Chasm, Secure Boot would refuse it, or the machine
-/// can't be read.
+/// If `build` isn't Chasm, or the machine can't be read.
 pub fn install(esp: &Esp, firmware: &dyn Firmware, build: &[u8], first: bool) -> Result<Plan> {
     check_is_chasm(build)?;
-    if trust::secure_boot(firmware)? {
-        trust::check(build, firmware).map_err(|e| {
-            Error(format!(
-                "Secure Boot is on and would refuse this build: {e}"
-            ))
-        })?;
-    }
     let mut plan = Plan::default();
+    if trust::secure_boot(firmware)?
+        && let Err(e) = trust::check(build, firmware)
+    {
+        plan.warning = Some(format!(
+            "Secure Boot is on, and this PC's firmware won't start this build itself: {e}. To \
+             start Chasm, sign it with a key the firmware trusts, start it through shim with its \
+             key enrolled (MOK), or turn Secure Boot off."
+        ));
+    }
     let installed = esp.read(BINARY)?;
     if installed.as_deref() == Some(build) {
         plan.notes.push(ALREADY.into());

@@ -21,8 +21,9 @@ use crate::{Error, Result, error, guid_bytes};
 
 const X509_LIST: &str = "a5c059a1-94e4-4aa7-87b5-ab155c2bf072";
 const SHA256_LIST: &str = "c1c41626-504c-4092-aca9-41f936934328";
-const SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1");
-const MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
+pub(crate) const SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.2.1");
+pub(crate) const MESSAGE_DIGEST: ObjectIdentifier =
+    ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
 const SHA256_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11");
 const SHA384_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.12");
 const SHA512_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.13");
@@ -130,6 +131,26 @@ pub fn check(build: &[u8], firmware: &dyn Firmware) -> Result<()> {
     error(reason)
 }
 
+/// Whether `build` carries a good signature by `certificate`'s key.
+pub(crate) fn is_signed_by(build: &[u8], certificate: &Certificate) -> bool {
+    let Ok(pe) = PeFile64::parse(build) else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    if authenticode_digest(&pe, &mut hasher).is_err() {
+        return false;
+    }
+    let hash = hasher.finalize();
+    let Ok(table) = AttributeCertificateIterator::new(&pe as &dyn PeTrait) else {
+        return false;
+    };
+    table.into_iter().flatten().flatten().any(|c| {
+        c.get_authenticode_signature().is_ok_and(|signature| {
+            signer(c.data, &signature, &hash).is_ok_and(|(leaf, _)| leaf == *certificate)
+        })
+    })
+}
+
 fn check_signature(
     data: &[u8],
     signature: &AuthenticodeSignature,
@@ -137,6 +158,16 @@ fn check_signature(
     db: &Database,
     dbx: &Database,
 ) -> Result<()> {
+    let (leaf, embedded) = signer(data, signature, hash)?;
+    check_chain(&leaf, &embedded, db, dbx)
+}
+
+/// Whose good signature this is, and the certificates that came with it.
+fn signer(
+    data: &[u8],
+    signature: &AuthenticodeSignature,
+    hash: &[u8],
+) -> Result<(Certificate, Vec<Certificate>)> {
     let info = signature.signer_info();
     if signature.digest_algorithm().oid != SHA256 || info.digest_alg.oid != SHA256 {
         return error("its signature doesn't use SHA-256");
@@ -182,7 +213,7 @@ fn check_signature(
             .ok()
         })
         .ok_or_else(|| Error("its signature is wrong".into()))?;
-    check_chain(leaf, &embedded, db, dbx)
+    Ok((leaf.clone(), embedded))
 }
 
 /// Follow `signer`'s issuers until one is in `db`.
@@ -247,7 +278,7 @@ fn embedded_certificates(data: &[u8]) -> Vec<Certificate> {
         .collect()
 }
 
-fn public_key(certificate: &Certificate) -> Option<PublicKey> {
+pub(crate) fn public_key(certificate: &Certificate) -> Option<PublicKey> {
     let key = certificate
         .tbs_certificate
         .subject_public_key_info

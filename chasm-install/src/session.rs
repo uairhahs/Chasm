@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::firmware::Firmware;
 use crate::platform::{self, Obstacle, Variables};
+use crate::sign::Signer;
 use crate::{Error, Esp, Plan, Result, apply, flash, rollback, status, uninstall};
 
 /// Where the Chasm to install comes from.
@@ -23,7 +24,12 @@ pub enum Build {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
-    Install { build: Build, first: bool },
+    Install {
+        build: Build,
+        first: bool,
+        /// A key and its certificate to sign the build with ([`Signer::read`]).
+        sign: Vec<PathBuf>,
+    },
     Rollback,
     Uninstall,
 }
@@ -60,6 +66,8 @@ pub enum Reply {
     Planned {
         steps: Vec<String>,
         notes: Vec<String>,
+        /// Why the PC may not start Chasm afterwards.
+        warning: Option<String>,
     },
     /// The steps that were done, and what stopped the rest.
     Applied {
@@ -130,13 +138,21 @@ impl<F: Firmware> Session<F> {
             return Err(Error(why));
         }
         let plan = match action {
-            Action::Install { build, first } => {
-                let bytes = match build {
+            Action::Install { build, first, sign } => {
+                let mut bytes = match build {
                     Build::Included(bytes) => bytes,
                     Build::File(path) => std::fs::read(&path)
                         .map_err(|e| Error(format!("{}: {e}", path.display())))?,
                 };
-                flash(&self.esp, &self.firmware, &bytes, first)?
+                let mut signed_by = None;
+                if !sign.is_empty() {
+                    let signer = Signer::read(&sign)?;
+                    bytes = signer.sign(&bytes)?;
+                    signed_by = Some(format!("signed by {}", signer.name()));
+                }
+                let mut plan = flash(&self.esp, &self.firmware, &bytes, first)?;
+                plan.notes.extend(signed_by);
+                plan
             }
             Action::Rollback => rollback(&self.esp, &self.firmware)?,
             Action::Uninstall => uninstall(&self.esp, &self.firmware)?,
@@ -144,6 +160,7 @@ impl<F: Firmware> Session<F> {
         let reply = Reply::Planned {
             steps: plan.steps.iter().map(ToString::to_string).collect(),
             notes: plan.notes.clone(),
+            warning: plan.warning.clone(),
         };
         self.plan = Some(plan);
         Ok(reply)

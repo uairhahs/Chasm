@@ -1,5 +1,6 @@
 //! The window: this PC, then the plan, then what was done.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chasm_install::session::{Action, Build, Overview, Reply, Request};
@@ -29,8 +30,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 const SECURE_BOOT_ON: &str = "Secure Boot is on, and Chasm isn't signed by Microsoft. This PC \
-    only starts a build signed with a key its firmware trusts, such as your own. Any other build \
-    is refused here, before anything changes.";
+    won't start a build unless it is signed with a key the firmware trusts, or goes through shim \
+    with its key enrolled (MOK). Choose your own key to sign it here.";
 const SECURE_BOOT_OFF: &str = "Secure Boot is off. If you turn it on later, this PC won't start \
     Chasm unless the build is signed with a key its firmware trusts.";
 
@@ -43,6 +44,7 @@ pub enum Page {
         action: Action,
         steps: Vec<String>,
         notes: Vec<String>,
+        warning: Option<String>,
     },
     Done {
         steps: Vec<String>,
@@ -56,6 +58,8 @@ pub struct Flasher {
     pub build: Option<Build>,
     /// The version of `build`, if it says.
     version: Option<String>,
+    /// The key to sign the build with, and its certificate.
+    pub key: Vec<PathBuf>,
     pub overview: Overview,
     pub page: Page,
     pub recovery_key_ready: bool,
@@ -74,6 +78,7 @@ impl Flasher {
         let version = build.as_ref().and_then(version_of);
         let mut flasher = Self {
             version,
+            key: Vec::new(),
             helper: Arc::new(Mutex::new(helper)),
             build,
             overview: Overview::default(),
@@ -145,11 +150,17 @@ impl Flasher {
             window,
             cx,
             |this, reply| {
-                if let Reply::Planned { steps, notes } = reply {
+                if let Reply::Planned {
+                    steps,
+                    notes,
+                    warning,
+                } = reply
+                {
                     this.page = Page::Plan {
                         action,
                         steps,
                         notes,
+                        warning,
                     };
                 }
             },
@@ -170,21 +181,33 @@ impl Flasher {
         });
     }
 
-    fn choose(cx: &mut Context<Self>) {
+    fn choose_build(cx: &mut Context<Self>) {
+        Self::choose(cx, false, |this, paths| {
+            this.build = paths.into_iter().next().map(Build::File);
+            this.version = this.build.as_ref().and_then(version_of);
+        });
+    }
+
+    fn choose_key(cx: &mut Context<Self>) {
+        Self::choose(cx, true, |this, paths| this.key = paths);
+    }
+
+    fn choose(
+        cx: &mut Context<Self>,
+        multiple: bool,
+        chosen_paths: impl FnOnce(&mut Self, Vec<PathBuf>) + 'static,
+    ) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
+            multiple,
             prompt: Some("Choose".into()),
         });
         cx.spawn(async move |this, cx| {
             let result = chosen.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Ok(Some(paths))) => {
-                        this.build = paths.into_iter().next().map(Build::File);
-                        this.version = this.build.as_ref().and_then(version_of);
-                    }
+                    Ok(Ok(Some(paths))) => chosen_paths(this, paths),
                     Ok(Err(e)) => this.page = Page::Failed(format!("choosing a file: {e}")),
                     // Cancelled.
                     _ => {}
@@ -219,7 +242,12 @@ impl Flasher {
             .child(row("Installed", or_none(&o.installed, "Not installed")))
             .child(row("Earlier build", or_none(&o.backup, "None")))
             .child(row("Boot entry", entry))
-            .child(row("Secure Boot", secure_boot));
+            .child(row("Secure Boot", secure_boot))
+            .children(
+                self.key
+                    .first()
+                    .map(|k| row("Sign with", k.display().to_string())),
+            );
         if let Some(why) = &o.managed {
             return page().child(facts).child(notice(why.clone()));
         }
@@ -250,9 +278,11 @@ impl Flasher {
                         this.child(tile("install", INSTALL, install).on_click(cx.listener(
                             move |this, _, window, cx| {
                                 let build = build.clone();
+                                let sign = this.key.clone();
                                 let action = Action::Install {
                                     build,
                                     first: false,
+                                    sign,
                                 };
                                 this.plan(action, window, cx);
                             },
@@ -260,7 +290,11 @@ impl Flasher {
                     })
                     .child(
                         tile("choose", CHOOSE, "Choose a build")
-                            .on_click(cx.listener(|_, _, _, cx| Self::choose(cx))),
+                            .on_click(cx.listener(|_, _, _, cx| Self::choose_build(cx))),
+                    )
+                    .child(
+                        tile("choose-key", KEY, "Choose a key")
+                            .on_click(cx.listener(|_, _, _, cx| Self::choose_key(cx))),
                     )
                     .when(o.backup.is_some(), |this| {
                         this.child(tile("rollback", ROLLBACK, "Go back").on_click(cx.listener(
@@ -284,6 +318,7 @@ impl Flasher {
         action: &Action,
         steps: &[String],
         notes: &[String],
+        warning: Option<&String>,
         cx: &mut Context<Self>,
     ) -> Div {
         let (icon, go) = match action {
@@ -309,6 +344,7 @@ impl Flasher {
         page()
             .child(panel(title).children(steps.iter().map(|s| step(s, "–"))))
             .children(notes.iter().map(|n| caption(n.clone())))
+            .children(warning.map(|w| notice(w.clone()).debug_selector(|| "warning".to_owned())))
             .when(installs && !self.overview.secure_boot, |this| {
                 this.child(
                     caption(SECURE_BOOT_OFF.to_owned())
@@ -366,7 +402,8 @@ impl Flasher {
                 action,
                 steps,
                 notes,
-            } => self.plan_page(action, steps, notes, cx),
+                warning,
+            } => self.plan_page(action, steps, notes, warning.as_ref(), cx),
             Page::Done { steps, failed } => {
                 let title = if failed.is_some() {
                     "Done so far"
@@ -456,6 +493,7 @@ const INSTALL: Icon = include_bytes!("../assets/install.svg");
 const CHOOSE: Icon = include_bytes!("../assets/choose.svg");
 const ROLLBACK: Icon = include_bytes!("../assets/rollback.svg");
 const UNINSTALL: Icon = include_bytes!("../assets/uninstall.svg");
+const KEY: Icon = include_bytes!("../assets/key.svg");
 const BACK: Icon = include_bytes!("../assets/back.svg");
 const ALERT: Icon = include_bytes!("../assets/alert.svg");
 
@@ -589,7 +627,7 @@ fn tile(id: &'static str, icon: Icon, label: &'static str) -> gpui::Stateful<Div
         .role(Role::Button)
         .aria_label(SharedString::from(label))
         .tab_index(0)
-        .w(px(124.))
+        .w(px(112.))
         .py_3()
         .flex()
         .flex_col()

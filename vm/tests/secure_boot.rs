@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use chasm_vm::{Esp, Options, Scratch, Vm, efi, signed};
+use chasm_vm::{Esp, Options, Scratch, Vm, efi, signed, test_key};
 
 const CONFIG: &str = "\
 timeout 1
@@ -37,6 +37,22 @@ fn a_signed_chasm_starts_a_signed_loader() {
         &signed(&efi("chasm")),
         &signed(&efi("chasm-payload")),
     );
+    assert!(
+        vm.wait_for("chasm-payload started:", Duration::from_secs(30))
+            .is_some(),
+        "{}",
+        vm.serial()
+    );
+}
+
+#[test]
+fn the_firmware_starts_what_chasm_install_signed() {
+    let scratch = Scratch::new("sb-own-signature");
+    let file = scratch.path().join("chasm.efi");
+    let signer = chasm_install::sign::Signer::read(&[test_key().0]).unwrap();
+    let build = std::fs::read(efi("chasm")).unwrap();
+    std::fs::write(&file, signer.sign(&build).unwrap()).unwrap();
+    let (_s, vm) = boot("sb-own", &file, &signed(&efi("chasm-payload")));
     assert!(
         vm.wait_for("chasm-payload started:", Duration::from_secs(30))
             .is_some(),

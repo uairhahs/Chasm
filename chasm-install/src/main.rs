@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use chasm_install::platform::{self, Obstacle, Variables};
 use chasm_install::session::{Session, serve};
+use chasm_install::sign::Signer;
 use chasm_install::{Error, Esp, Plan, Result, apply, install, rollback, status, uninstall};
 
 const USAGE: &str = "\
@@ -19,6 +20,8 @@ usage: chasm-install <command> [options]
   --dry-run              show what would be done, and do nothing
   --first                put an existing Chasm entry first in the boot order
   --esp <folder>         where the EFI system partition is mounted
+  --key <db.key>         sign the build for Secure Boot with this key
+  --cert <db.pem>        the key's certificate, if it isn't next to the key
   --recovery-key-ready   go on although BitLocker is on
 ";
 
@@ -29,6 +32,7 @@ struct Args {
     dry_run: bool,
     first: bool,
     key_ready: bool,
+    sign: Vec<PathBuf>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Option<Args> {
@@ -39,6 +43,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Option<Args> {
             "--first" => parsed.first = true,
             "--recovery-key-ready" => parsed.key_ready = true,
             "--esp" => parsed.esp = Some(args.next()?.into()),
+            "--key" | "--cert" => parsed.sign.push(args.next()?.into()),
             option if option.starts_with('-') => return None,
             _ => parsed.words.push(arg),
         }
@@ -83,6 +88,9 @@ fn check_obstacles(args: &Args) -> Result<()> {
 }
 
 fn carry_out(esp: &Esp, firmware: &mut Variables, plan: &Plan, dry_run: bool) -> Result<()> {
+    if let Some(warning) = &plan.warning {
+        println!("warning: {warning}");
+    }
     for note in &plan.notes {
         println!("note: {note}");
     }
@@ -121,7 +129,12 @@ fn run(args: &Args) -> Result<()> {
     check_obstacles(args)?;
     let plan = match words[..] {
         ["install", file] => {
-            let build = std::fs::read(file).map_err(|e| Error(format!("{file}: {e}")))?;
+            let mut build = std::fs::read(file).map_err(|e| Error(format!("{file}: {e}")))?;
+            if !args.sign.is_empty() {
+                let signer = Signer::read(&args.sign)?;
+                build = signer.sign(&build)?;
+                println!("note: signed by {}", signer.name());
+            }
             install(&esp, &firmware, &build, args.first)?
         }
         ["rollback"] => rollback(&esp, &firmware)?,

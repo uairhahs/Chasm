@@ -280,6 +280,7 @@ fn install_request(build: PathBuf) -> Request {
     Request::Plan(Action::Install {
         build: Build::File(build),
         first: false,
+        sign: Vec::new(),
     })
 }
 
@@ -330,6 +331,7 @@ fn a_build_can_come_with_the_request() {
     let request = Request::Plan(Action::Install {
         build: Build::Included(build("0.4.0")),
         first: false,
+        sign: Vec::new(),
     });
     assert!(matches!(session.answer(request), Reply::Planned { .. }));
     session.answer(Request::Apply {
@@ -366,7 +368,8 @@ fn a_session_flashes_the_same_build_again_and_keeps_the_backup() {
     };
     for version in ["0.2.0", "0.3.0", "0.3.0"] {
         std::fs::write(&file, build(version)).unwrap();
-        let Reply::Planned { steps, notes } = session.answer(install_request(file.clone())) else {
+        let Reply::Planned { steps, notes, .. } = session.answer(install_request(file.clone()))
+        else {
             panic!("no plan");
         };
         assert!(!steps.is_empty() && notes.is_empty(), "{steps:?} {notes:?}");

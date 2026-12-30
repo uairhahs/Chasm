@@ -26,6 +26,7 @@ impl Helper for Fake {
             Request::Plan(_) => Reply::Planned {
                 steps: vec!["write Chasm".into()],
                 notes: Vec::new(),
+                warning: self.overview.secure_boot.then(|| "not signed".into()),
             },
             Request::Apply { .. } => Reply::Applied {
                 done: vec!["write Chasm".into()],
@@ -79,6 +80,7 @@ fn installing_shows_the_plan_before_anything_is_done(cx: &mut TestAppContext) {
     let plan = Request::Plan(Action::Install {
         build: Build::File("/chasm.efi".into()),
         first: false,
+        sign: Vec::new(),
     });
     assert_eq!(*fake.asked.lock().unwrap(), [Request::Status, plan]);
     click("apply", cx);
@@ -126,6 +128,9 @@ fn secure_boot_is_explained_before_installing(cx: &mut TestAppContext) {
         assert_eq!(cx.debug_bounds("secure-boot-on").is_some(), secure_boot);
         click("install", cx);
         assert_eq!(cx.debug_bounds("secure-boot-off").is_some(), !secure_boot);
+        // A build this PC won't start is a warning, not a refusal.
+        assert_eq!(cx.debug_bounds("warning").is_some(), secure_boot);
+        assert!(cx.debug_bounds("apply").is_some());
     }
 }
 
@@ -185,4 +190,17 @@ fn the_installed_version_is_offered_as_a_re_flash(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(view.read_with(cx, |v, _| v.same_version()), same);
     }
+}
+
+#[gpui::test]
+fn the_chosen_key_signs_the_build(cx: &mut TestAppContext) {
+    let fake = Fake::default();
+    let (view, cx) = open(&fake, Some("/chasm.efi"), cx);
+    view.update(cx, |v, _| v.key = vec!["/db.key".into()]);
+    click("install", cx);
+    let asked = fake.asked.lock().unwrap();
+    let Some(Request::Plan(Action::Install { sign, .. })) = asked.last() else {
+        panic!("no plan asked for");
+    };
+    assert_eq!(*sign, [std::path::PathBuf::from("/db.key")]);
 }

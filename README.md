@@ -190,14 +190,16 @@ chasm-install uninstall
 ```
 
 A first install puts Chasm first in the boot order and keeps every other entry; an update changes
-only the program. With Secure Boot on, it refuses a build that the PC's firmware wouldn't start, so
-sign the build first. It leaves NixOS to the module below, and doesn't replace a Chasm that `sbctl`
+only the program. With Secure Boot on, it warns about a build that the PC's firmware won't start.
+`--key db.key` signs the build with your own key first, on Windows too (`--cert db.pem` if the
+certificate isn't next to it); the firmware has to trust that key already. It leaves NixOS to the module below, and doesn't replace a Chasm that `sbctl`
 signs from its own copy.
 
 `chasm-flash` does the same in a window, and shows each step before you agree to it. On Windows it
 is one portable program: copy it anywhere and start it, and it asks for administrator rights. It
 installs the Chasm built into it, or a `chasm.efi` next to it (your own signed one, for Secure Boot),
-or any you choose. If that version is already installed, it offers to re-flash it:
+or any you choose. If that version is already installed, it offers to re-flash it. "Choose a key" signs
+the build as `--key` does:
 
 ```sh
 cargo build --release --target x86_64-unknown-uefi -p chasm

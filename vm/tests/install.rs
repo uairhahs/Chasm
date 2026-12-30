@@ -4,8 +4,41 @@
 use std::path::Path;
 
 use chasm_install::firmware::{Firmware, GLOBAL, SECURITY};
+use chasm_install::sign::Signer;
 use chasm_install::{Esp, Partition, Result, install};
 use chasm_vm::{Scratch, efi, signed, signed_by_vendor, test_key, vendor_key};
+
+#[test]
+fn a_build_can_be_signed_with_ones_own_key() {
+    let chasm = efi("chasm");
+    let unsigned = std::fs::read(&chasm).unwrap();
+    let (key, cert) = test_key();
+    // The certificate is found next to its key.
+    let signer = Signer::read(std::slice::from_ref(&key)).unwrap();
+    let ours = signer.sign(&unsigned).unwrap();
+    assert_eq!(signer.sign(&ours).unwrap(), ours, "one signature is enough");
+    let second = signer
+        .sign(&std::fs::read(signed_by_vendor(&chasm)).unwrap())
+        .unwrap();
+    let keys = Keys {
+        db: list(&cert),
+        dbx: Vec::new(),
+    };
+    let scratch = Scratch::new("sb-sign");
+    for (name, build) in [("ours.efi", &ours), ("second.efi", &second)] {
+        assert_eq!(plan(name, build, &keys), Ok(()));
+        let file = scratch.path().join(name);
+        std::fs::write(&file, build).unwrap();
+        let out = std::process::Command::new("sbverify")
+            .arg("--cert")
+            .arg(&cert)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {out:?}");
+    }
+    assert!(Signer::read(&[key, vendor_key().1]).is_err());
+}
 
 /// Firmware with Secure Boot on and one certificate each in db and dbx.
 struct Keys {
@@ -64,9 +97,10 @@ fn plan(name: &str, build: &[u8], keys: &Keys) -> std::result::Result<(), String
             guid: "c4a5b007-0000-4000-8000-000000000002".into(),
         },
     };
-    install(&esp, keys, build, false)
-        .map(|_| ())
-        .map_err(|e| e.0)
+    // Planned all the same, with a warning.
+    let plan = install(&esp, keys, build, false).unwrap();
+    assert_ne!(plan.steps.len(), 0);
+    plan.warning.map_or(Ok(()), Err)
 }
 
 #[test]
