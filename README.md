@@ -46,7 +46,7 @@ don't report problems with Chasm to them.
 
 - **Personal and AI-assisted.** Written test-first with AI assistance (Claude, Anthropic) and
   reviewed by its author, for the author's own machines. It has a shorter record on real hardware
-  than upstream: no releases, no support, no warranty (see the GPL). If you need something proven,
+  than upstream: no support, no warranty (see the GPL). If you need something proven,
   use rEFInd or RefindPlus.
 - **Licence:** GPL-3.0-or-later (`LICENSE.txt`). Credits: [`CREDITS.md`](CREDITS.md).
 - **History:** the C fork of RefindPlus (RefindPlus plus a menu-timeout fix) ends at the tag
@@ -159,6 +159,9 @@ Lints: `cargo clippy` (pedantic, `-D warnings`) with `--all-targets` for the hos
 Pull requests go to `dev`, the default branch. `main` takes changes only by merging `dev` into it,
 so `main` is what has been tried; follow `main` to install, `dev` for the latest.
 
+A version's tag (`v1.2.3`, on `main`) makes `.github/workflows/release.yml` build the downloads and
+draft a release with them; check it on the Releases page and publish it there.
+
 ## Try it from a USB stick
 
 This starts Chasm without installing it. It lists what is on the computer's disks and waits.
@@ -173,6 +176,9 @@ Starting something from the menu writes `EFI/BOOT/chasm.log` on the stick. It sa
 machine it ran on, how long each stage took and what went wrong, without serial numbers.
 
 ## Install
+
+The [Releases page](https://github.com/uairhahs/chasm/releases) has Chasm, the installer for Windows
+and Linux, and the USB image, ready to download. The commands below build them instead.
 
 Chasm lives in its own folder, `EFI\chasm\`, with its own `config.conf` (same name and format as
 rEFInd's and RefindPlus's). Coming from either: copy your `config.conf` and theme into

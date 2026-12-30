@@ -1,0 +1,138 @@
+# A version tag (v1.2.3) builds the files people download and puts them in a
+# draft on the Releases page; publishing the draft is done by hand there.
+# A pull request that changes how they are built only builds them.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/release-notes.md
+      - .github/about.*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  chasm:
+    name: Chasm, USB image, licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Every version is the tag's
+        if: github.ref_type == 'tag'
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"$version\"" Cargo.toml
+          grep -qx "version = \"$version\"" chasm-flash/Cargo.toml
+          grep -q "\"ProductVersion\", \"$version\"" chasm-flash/assets/chasm-flash.rc
+      - uses: cachix/install-nix-action@v31
+      - run: nix build -L .#usb-image
+      - name: Collect the files
+        run: |
+          mkdir dist
+          chasm=$(nix build --no-link --print-out-paths .#chasm)
+          cp "$chasm/share/chasm/chasm_x64.efi" dist/
+          xz -9 -T0 -c result/chasm-usb.img > dist/chasm-usb.img.xz
+          nix shell --inputs-from . nixpkgs#cargo-about -c cargo about generate \
+            --fail -c .github/about.toml -m chasm-flash/Cargo.toml \
+            .github/about.hbs -o dist/THIRD-PARTY-LICENSES.txt
+          { echo; echo "The font Saira:"; echo; cat chasm-flash/assets/OFL-Saira.txt; } \
+            >> dist/THIRD-PARTY-LICENSES.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chasm
+          path: dist
+          if-no-files-found: error
+
+  windows:
+    name: chasm-flash for Windows
+    needs: chasm
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: chasm
+          path: chasm-files
+      - run: rustup toolchain install
+      - run: cargo build --release --locked --manifest-path chasm-flash/Cargo.toml
+        env:
+          CHASM_EFI: ${{ github.workspace }}/chasm-files/chasm_x64.efi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: chasm-flash/target/release/chasm-flash.exe
+          if-no-files-found: error
+
+  linux:
+    name: chasm-flash and chasm-install for Linux
+    needs: chasm
+    # The oldest there is: the programs need this glibc or a newer one.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: chasm
+          path: chasm-files
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig-dev \
+            libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - run: rustup toolchain install
+      - run: cargo build --release --locked --manifest-path chasm-flash/Cargo.toml
+      - run: cargo build --release --locked -p chasm-install
+      - name: Pack them with Chasm
+        run: |
+          mkdir -p dist/chasm-flash
+          cp chasm-flash/target/release/chasm-flash target/release/chasm-install \
+            chasm-files/chasm_x64.efi chasm-files/THIRD-PARTY-LICENSES.txt \
+            LICENSE.txt dist/chasm-flash/
+          tar -C dist -czf dist/chasm-flash-linux-x86_64.tar.gz chasm-flash
+          ldd dist/chasm-flash/chasm-flash
+          dist/chasm-flash/chasm-install 2>&1 | grep 'usage: chasm-install'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/chasm-flash-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [chasm, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # For the signed record of which workflow built the files.
+      id-token: write
+      attestations: write
+    steps:
+      # With its history, to find the version before this one.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - run: >-
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag
+          --title "Chasm ${GITHUB_REF_NAME#v}" --generate-notes
+          --notes-start-tag "$(git describe --tags --abbrev=0 HEAD^)"
+          --notes-file .github/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
