@@ -28,6 +28,12 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+const SECURE_BOOT_ON: &str = "Secure Boot is on, and Chasm isn't signed by Microsoft. This PC \
+    only starts a build signed with a key its firmware trusts, such as your own. Any other build \
+    is refused here, before anything changes.";
+const SECURE_BOOT_OFF: &str = "Secure Boot is off. If you turn it on later, this PC won't start \
+    Chasm unless the build is signed with a key its firmware trusts.";
+
 /// What the window shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
@@ -217,39 +223,47 @@ impl Flasher {
         } else {
             "Install"
         };
-        page().child(facts.child(row("Build to use", build))).child(
-            tiles()
-                .when_some(self.build.clone(), |this, build| {
-                    this.child(tile("install", INSTALL, install).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            let build = build.clone();
-                            let action = Action::Install {
-                                build,
-                                first: false,
-                            };
-                            this.plan(action, window, cx);
-                        },
-                    )))
-                })
-                .child(
-                    tile("choose", CHOOSE, "Choose a build")
-                        .on_click(cx.listener(|_, _, _, cx| Self::choose(cx))),
+        page()
+            .child(facts.child(row("Build to use", build)))
+            .when(o.secure_boot, |this| {
+                this.child(
+                    notice(SECURE_BOOT_ON.to_owned())
+                        .debug_selector(|| "secure-boot-on".to_owned()),
                 )
-                .when(o.backup.is_some(), |this| {
-                    this.child(tile("rollback", ROLLBACK, "Go back").on_click(
-                        cx.listener(|this, _, window, cx| this.plan(Action::Rollback, window, cx)),
-                    ))
-                })
-                .when(o.installed.is_some(), |this| {
-                    this.child(
-                        tile("uninstall", UNINSTALL, "Uninstall").on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.plan(Action::Uninstall, window, cx);
+            })
+            .child(
+                tiles()
+                    .when_some(self.build.clone(), |this, build| {
+                        this.child(tile("install", INSTALL, install).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                let build = build.clone();
+                                let action = Action::Install {
+                                    build,
+                                    first: false,
+                                };
+                                this.plan(action, window, cx);
                             },
-                        )),
+                        )))
+                    })
+                    .child(
+                        tile("choose", CHOOSE, "Choose a build")
+                            .on_click(cx.listener(|_, _, _, cx| Self::choose(cx))),
                     )
-                }),
-        )
+                    .when(o.backup.is_some(), |this| {
+                        this.child(tile("rollback", ROLLBACK, "Go back").on_click(cx.listener(
+                            |this, _, window, cx| this.plan(Action::Rollback, window, cx),
+                        )))
+                    })
+                    .when(o.installed.is_some(), |this| {
+                        this.child(
+                            tile("uninstall", UNINSTALL, "Uninstall").on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.plan(Action::Uninstall, window, cx);
+                                },
+                            )),
+                        )
+                    }),
+            )
     }
 
     fn plan_page(
@@ -270,6 +284,7 @@ impl Flasher {
         } else {
             "What will change"
         };
+        let installs = matches!(action, Action::Install { .. }) && !steps.is_empty();
         let ready = self.recovery_key_ready;
         let encryption = self
             .overview
@@ -280,6 +295,12 @@ impl Flasher {
         page()
             .child(panel(title).children(steps.iter().map(|s| step(s, "–"))))
             .children(notes.iter().map(|n| caption(n.clone())))
+            .when(installs && !self.overview.secure_boot, |this| {
+                this.child(
+                    caption(SECURE_BOOT_OFF.to_owned())
+                        .debug_selector(|| "secure-boot-off".to_owned()),
+                )
+            })
             .when_some(encryption, |this, why| {
                 this.child(notice(why)).child(
                     div()

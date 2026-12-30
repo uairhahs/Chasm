@@ -113,6 +113,23 @@ fn an_encrypted_drive_needs_the_recovery_key_first(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn secure_boot_is_explained_before_installing(cx: &mut TestAppContext) {
+    for secure_boot in [true, false] {
+        let fake = Fake {
+            overview: Overview {
+                secure_boot,
+                ..Overview::default()
+            },
+            ..Fake::default()
+        };
+        let (_, cx) = open(&fake, Some("/chasm.efi"), cx);
+        assert_eq!(cx.debug_bounds("secure-boot-on").is_some(), secure_boot);
+        click("install", cx);
+        assert_eq!(cx.debug_bounds("secure-boot-off").is_some(), !secure_boot);
+    }
+}
+
+#[gpui::test]
 fn a_managed_pc_offers_no_changes(cx: &mut TestAppContext) {
     let fake = Fake {
         overview: Overview {
