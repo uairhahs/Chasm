@@ -1,6 +1,8 @@
 # A version tag (v1.2.3) builds the files people download and puts them in a
 # draft on the Releases page; publishing the draft is done by hand there.
-# A pull request that changes how they are built only builds them.
+# A pull request that changes how they are built only builds them, and so does
+# starting it by hand on a branch: the files are then with the run, on the
+# Actions page.
 name: Release
 
 on:
@@ -12,6 +14,7 @@ on:
       - .github/workflows/release.yml
       - .github/release-notes.md
       - .github/about.*
+  workflow_dispatch:
 
 permissions:
   contents: read
