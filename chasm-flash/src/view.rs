@@ -54,6 +54,8 @@ pub enum Page {
 pub struct Flasher {
     helper: Arc<Mutex<Box<dyn Helper>>>,
     pub build: Option<Build>,
+    /// The version of `build`, if it says.
+    version: Option<String>,
     pub overview: Overview,
     pub page: Page,
     pub recovery_key_ready: bool,
@@ -69,7 +71,9 @@ impl Flasher {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
+        let version = build.as_ref().and_then(version_of);
         let mut flasher = Self {
+            version,
             helper: Arc::new(Mutex::new(helper)),
             build,
             overview: Overview::default(),
@@ -177,7 +181,10 @@ impl Flasher {
             let result = chosen.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Ok(Some(paths))) => this.build = paths.into_iter().next().map(Build::File),
+                    Ok(Ok(Some(paths))) => {
+                        this.build = paths.into_iter().next().map(Build::File);
+                        this.version = this.build.as_ref().and_then(version_of);
+                    }
                     Ok(Err(e)) => this.page = Page::Failed(format!("choosing a file: {e}")),
                     // Cancelled.
                     _ => {}
@@ -186,6 +193,12 @@ impl Flasher {
             });
         })
         .detach();
+    }
+
+    /// Whether the build to use is the version that is installed.
+    #[must_use]
+    pub fn same_version(&self) -> bool {
+        self.version.is_some() && self.version == self.overview.installed
     }
 
     fn overview_page(&self, cx: &mut Context<Self>) -> Div {
@@ -218,10 +231,10 @@ impl Flasher {
             ),
             None => "None chosen".to_owned(),
         };
-        let install = if o.installed.is_some() {
-            "Update"
-        } else {
-            "Install"
+        let install = match &o.installed {
+            None => "Install",
+            Some(_) if self.same_version() => "Re-flash",
+            Some(_) => "Update",
         };
         page()
             .child(facts.child(row("Build to use", build)))
@@ -274,6 +287,7 @@ impl Flasher {
         cx: &mut Context<Self>,
     ) -> Div {
         let (icon, go) = match action {
+            Action::Install { .. } if self.same_version() => (INSTALL, "Re-flash now"),
             Action::Install { .. } if self.overview.installed.is_some() => (INSTALL, "Update now"),
             Action::Install { .. } => (INSTALL, "Install now"),
             Action::Rollback => (ROLLBACK, "Go back now"),
@@ -420,6 +434,20 @@ impl Render for Flasher {
                     )
                     .child(self.page(cx)),
             )
+    }
+}
+
+fn version_of(build: &Build) -> Option<String> {
+    match build {
+        Build::Included(bytes) => chasm_install::version(bytes),
+        Build::File(path) => {
+            // Nothing this big is Chasm; don't hold the window up for it.
+            let small = std::fs::metadata(path).is_ok_and(|m| m.len() < 64 << 20);
+            small
+                .then(|| std::fs::read(path).ok())
+                .flatten()
+                .and_then(|bytes| chasm_install::version(&bytes))
+        }
     }
 }
 

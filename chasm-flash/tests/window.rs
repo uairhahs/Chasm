@@ -167,3 +167,22 @@ fn the_keyboard_is_enough(cx: &mut TestAppContext) {
     press("tab enter", cx);
     assert!(matches!(page(&view, cx), Page::Done { .. }));
 }
+
+#[gpui::test]
+fn the_installed_version_is_offered_as_a_re_flash(cx: &mut TestAppContext) {
+    let fake = Fake {
+        overview: Overview {
+            installed: Some("0.3.0".into()),
+            ..Overview::default()
+        },
+        ..Fake::default()
+    };
+    for (version, same) in [("0.3.0", true), ("0.4.0", false)] {
+        let build = Build::Included(format!("Chasm {version}\n").into_bytes());
+        let fake = fake.clone();
+        let (view, cx) =
+            cx.add_window_view(|window, cx| Flasher::new(Box::new(fake), Some(build), window, cx));
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.same_version()), same);
+    }
+}

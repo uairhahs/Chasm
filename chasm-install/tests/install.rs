@@ -357,3 +357,28 @@ fn serve_answers_every_line() {
         .collect();
     assert!(matches!(replies[..], [Reply::Status(_), Reply::Failed(_)]));
 }
+
+#[test]
+fn a_session_flashes_the_same_build_again_and_keeps_the_backup() {
+    let (pc, mut session, file) = session("reflash", Vec::new());
+    let apply = Request::Apply {
+        recovery_key_ready: false,
+    };
+    for version in ["0.2.0", "0.3.0", "0.3.0"] {
+        std::fs::write(&file, build(version)).unwrap();
+        let Reply::Planned { steps, notes } = session.answer(install_request(file.clone())) else {
+            panic!("no plan");
+        };
+        assert!(!steps.is_empty() && notes.is_empty(), "{steps:?} {notes:?}");
+        assert!(matches!(
+            session.answer(apply.clone()),
+            Reply::Applied { failed: None, .. }
+        ));
+    }
+    let Reply::Status(o) = session.answer(Request::Status) else {
+        panic!("no status");
+    };
+    assert_eq!(o.installed.as_deref(), Some("0.3.0"));
+    assert_eq!(o.backup.as_deref(), Some("0.2.0"));
+    drop(pc);
+}

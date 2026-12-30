@@ -241,6 +241,8 @@ pub fn status(esp: &Esp, firmware: &dyn Firmware) -> Result<Status> {
     })
 }
 
+const ALREADY: &str = "this build is already installed";
+
 /// Plan installing `build`, or updating to it. A new firmware entry goes
 /// first in the boot order; one that exists keeps its place unless `first`.
 ///
@@ -259,7 +261,7 @@ pub fn install(esp: &Esp, firmware: &dyn Firmware, build: &[u8], first: bool) ->
     let mut plan = Plan::default();
     let installed = esp.read(BINARY)?;
     if installed.as_deref() == Some(build) {
-        plan.notes.push("this build is already installed".into());
+        plan.notes.push(ALREADY.into());
     } else {
         let mut why = format!("Chasm {}", version_text(build));
         if let Some(old) = installed {
@@ -315,6 +317,27 @@ pub fn install(esp: &Esp, firmware: &dyn Firmware, build: &[u8], first: bool) ->
     if boot.order.first() != Some(&number) {
         plan.steps
             .push(Step::SetOrder(put_first(&boot.order, number)));
+    }
+    Ok(plan)
+}
+
+/// As [`install`], but writes `build` again when it is already installed.
+/// The earlier build's backup stays as it is.
+///
+/// # Errors
+/// As [`install`].
+pub fn flash(esp: &Esp, firmware: &dyn Firmware, build: &[u8], first: bool) -> Result<Plan> {
+    let mut plan = install(esp, firmware, build, first)?;
+    if esp.read(BINARY)?.as_deref() == Some(build) {
+        plan.notes.retain(|n| n != ALREADY);
+        plan.steps.insert(
+            0,
+            Step::Write {
+                name: BINARY,
+                bytes: build.to_vec(),
+                why: format!("Chasm {}, the same build again", version_text(build)),
+            },
+        );
     }
     Ok(plan)
 }

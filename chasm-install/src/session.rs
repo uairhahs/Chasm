@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::firmware::Firmware;
 use crate::platform::{self, Obstacle, Variables};
-use crate::{Error, Esp, Plan, Result, apply, install, rollback, status, uninstall};
+use crate::{Error, Esp, Plan, Result, apply, flash, rollback, status, uninstall};
 
 /// Where the Chasm to install comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +136,7 @@ impl<F: Firmware> Session<F> {
                     Build::File(path) => std::fs::read(&path)
                         .map_err(|e| Error(format!("{}: {e}", path.display())))?,
                 };
-                install(&self.esp, &self.firmware, &bytes, first)?
+                flash(&self.esp, &self.firmware, &bytes, first)?
             }
             Action::Rollback => rollback(&self.esp, &self.firmware)?,
             Action::Uninstall => uninstall(&self.esp, &self.firmware)?,

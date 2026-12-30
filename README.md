@@ -197,7 +197,7 @@ signs from its own copy.
 `chasm-flash` does the same in a window, and shows each step before you agree to it. On Windows it
 is one portable program: copy it anywhere and start it, and it asks for administrator rights. It
 installs the Chasm built into it, or a `chasm.efi` next to it (your own signed one, for Secure Boot),
-or any you choose:
+or any you choose. If that version is already installed, it offers to re-flash it:
 
 ```sh
 cargo build --release --target x86_64-unknown-uefi -p chasm
