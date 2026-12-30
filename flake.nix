@@ -30,6 +30,7 @@
     {
       packages.${system} = rec {
         chasm = pkgs.callPackage ./nix/package.nix { };
+        chasm-install = pkgs.callPackage ./nix/install-tool.nix { inherit chasm; };
         bios = import ./nix/bios.nix { inherit pkgs; };
         usb-image = pkgs.callPackage ./nix/usb-image.nix { inherit chasm; };
         shim-fedora = import ./nix/shim-fedora.nix { inherit pkgs; };
@@ -68,6 +69,7 @@
         nixos-bios = pkgs.testers.runNixOSTest (import ./nix/test-bios.nix self);
         nixos-assessment = pkgs.testers.runNixOSTest (import ./nix/test-assessment.nix self);
         nixos-secure-boot = pkgs.testers.runNixOSTest (import ./nix/test-secure-boot.nix self);
+        install-tool = pkgs.testers.runNixOSTest (import ./nix/test-install-tool.nix self);
         nixos-rollback = pkgs.testers.runNixOSTest (import ./nix/test-rollback.nix self);
       };
 

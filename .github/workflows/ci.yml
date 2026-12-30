@@ -25,8 +25,18 @@ jobs:
       - run: cargo clippy --release --target x86_64-unknown-uefi -p chasm-payload -- -D warnings
       - run: cargo clippy --release --target x86_64-unknown-uefi -p chasm-hostile-firmware -- -D warnings
       - run: cargo clippy --release --target x86_64-unknown-uefi -p chasm-fast-watchdog -- -D warnings
-      - run: cargo test -p chasm-core -p chasm-snapshots
+      - run: cargo test -p chasm-core -p chasm-snapshots -p chasm-install
       - run: cargo build --release --target x86_64-unknown-uefi -p chasm
+
+  windows:
+    name: chasm-install on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - run: cargo clippy -p chasm-install --all-targets -- -D warnings
+      - run: cargo test -p chasm-install
+      - run: cargo build --release -p chasm-install
 
   vm:
     name: VM tests (${{ matrix.group }})
@@ -42,7 +52,7 @@ jobs:
           - group: 2
             tests: keys scan secure_boot shim snapshots touch watchdog
           - group: 3
-            tests: boot_counting make_default panic preview recovery usb_image volumes
+            tests: boot_counting install make_default panic preview recovery usb_image volumes
           - group: 4
             tests: bios draw filesystem_driver firmware_boot hardware loader_interface parity timeout
     steps:

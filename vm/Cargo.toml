@@ -11,3 +11,4 @@ workspace = true
 
 [dev-dependencies]
 chasm-core = { path = "../chasm-core" }
+chasm-install = { path = "../chasm-install" }
