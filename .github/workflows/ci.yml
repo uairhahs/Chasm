@@ -29,7 +29,7 @@ jobs:
       - run: cargo build --release --target x86_64-unknown-uefi -p chasm
 
   windows:
-    name: chasm-install and chasm-setup on Windows
+    name: chasm-install and chasm-flash on Windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -37,25 +37,25 @@ jobs:
       - run: cargo clippy -p chasm-install --all-targets -- -D warnings
       - run: cargo test -p chasm-install
       - run: cargo build --release -p chasm-install
-      - run: cargo clippy --manifest-path chasm-setup/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --manifest-path chasm-setup/Cargo.toml
+      - run: cargo clippy --manifest-path chasm-flash/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path chasm-flash/Cargo.toml
       # One portable program, with this Chasm in it.
       - run: cargo build --release --target x86_64-unknown-uefi -p chasm
-      - run: cargo build --release --manifest-path chasm-setup/Cargo.toml
+      - run: cargo build --release --manifest-path chasm-flash/Cargo.toml
         env:
           CHASM_EFI: ${{ github.workspace }}/target/x86_64-unknown-uefi/release/chasm.efi
 
-  setup:
-    name: chasm-setup on Linux
+  flash:
+    name: chasm-flash on Linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
       # The package's own shell has the libraries GPUI links to.
-      - run: nix develop .#chasm-setup -c cargo fmt --manifest-path chasm-setup/Cargo.toml --check
-      - run: nix develop .#chasm-setup -c cargo clippy --manifest-path chasm-setup/Cargo.toml --all-targets -- -D warnings
-      - run: nix develop .#chasm-setup -c cargo test --manifest-path chasm-setup/Cargo.toml
-      - run: nix develop .#fuzz -c cargo deny --manifest-path chasm-setup/Cargo.toml check
+      - run: nix develop .#chasm-flash -c cargo fmt --manifest-path chasm-flash/Cargo.toml --check
+      - run: nix develop .#chasm-flash -c cargo clippy --manifest-path chasm-flash/Cargo.toml --all-targets -- -D warnings
+      - run: nix develop .#chasm-flash -c cargo test --manifest-path chasm-flash/Cargo.toml
+      - run: nix develop .#fuzz -c cargo deny --manifest-path chasm-flash/Cargo.toml check
 
   vm:
     name: VM tests (${{ matrix.group }})

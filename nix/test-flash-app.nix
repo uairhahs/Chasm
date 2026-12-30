@@ -1,13 +1,13 @@
-# chasm-setup on a desktop, as an ordinary user and with the keyboard: it
+# chasm-flash on a desktop, as an ordinary user and with the keyboard: it
 # shows this PC, plans, gets its rights through pkexec and installs Chasm,
 # which then starts the system.
 self:
 { pkgs, ... }:
 let
-  inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) chasm chasm-setup;
+  inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) chasm chasm-flash;
 in
 {
-  name = "chasm-setup-app";
+  name = "chasm-flash-app";
 
   nodes.machine =
     { pkgs, ... }:
@@ -40,7 +40,7 @@ in
       '';
       environment.etc."chasm-build.efi".source = "${chasm}/share/chasm/chasm_x64.efi";
       environment.systemPackages = [
-        chasm-setup
+        chasm-flash
         pkgs.efibootmgr
         pkgs.xdotool
       ];
@@ -53,17 +53,16 @@ in
     machine.wait_for_unit("user@1000.service")
     machine.succeed("rm /etc/NIXOS")
     machine.succeed(
-        "su - alice -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemd-run --user --setenv=DISPLAY=:0 --setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin --unit=setup chasm-setup'"
+        "su - alice -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemd-run --user --setenv=DISPLAY=:0 --setenv=PATH=/run/wrappers/bin:/run/current-system/sw/bin --unit=flash chasm-flash'"
     )
-    window = "su - alice -c 'DISPLAY=:0 xdotool search --onlyvisible --name \"Chasm setup\"'"
+    window = "su - alice -c 'DISPLAY=:0 xdotool search --onlyvisible --name \"Chasm Flash\"'"
     machine.wait_until_succeeds(window, timeout=40)
     machine.sleep(4)
     machine.screenshot("overview")
     machine.succeed("pgrep -u root chasm-install")
 
     with subtest("nothing changes before the plan is accepted"):
-        # Past "Choose a file" to Install.
-        machine.send_key("tab")
+        # The first tile is Install.
         machine.send_key("tab")
         machine.send_key("ret")
         machine.sleep(2)
@@ -79,7 +78,7 @@ in
         machine.succeed("cmp /etc/chasm-build.efi /boot/EFI/chasm/chasm_x64.efi")
 
     with subtest("closing the window ends the helper"):
-        machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop setup'")
+        machine.succeed("su - alice -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop flash'")
         machine.wait_until_fails("pgrep chasm-install", timeout=10)
 
     with subtest("the firmware starts Chasm, and Chasm this system"):

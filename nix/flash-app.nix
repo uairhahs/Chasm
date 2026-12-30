@@ -1,4 +1,4 @@
-# chasm-setup: the window for chasm-install, with this Chasm next to it.
+# chasm-flash: the window for chasm-install, with this Chasm next to it.
 {
   lib,
   makeWrapper,
@@ -24,7 +24,7 @@ let
   };
 in
 rustPlatform.buildRustPackage {
-  pname = "chasm-setup";
+  pname = "chasm-flash";
   inherit (chasm) version;
   src = lib.fileset.toSource {
     root = ../.;
@@ -32,17 +32,18 @@ rustPlatform.buildRustPackage {
       ../Cargo.toml
       ../chasm-core
       ../chasm-install
-      ../chasm-setup/Cargo.toml
-      ../chasm-setup/Cargo.lock
-      ../chasm-setup/build.rs
-      ../chasm-setup/src
+      ../chasm-flash/Cargo.toml
+      ../chasm-flash/Cargo.lock
+      ../chasm-flash/assets
+      ../chasm-flash/build.rs
+      ../chasm-flash/src
     ];
   };
-  cargoRoot = "chasm-setup";
-  buildAndTestSubdir = "chasm-setup";
+  cargoRoot = "chasm-flash";
+  buildAndTestSubdir = "chasm-flash";
   # The window tests need a debug build of GPUI; CI runs them.
   doCheck = false;
-  cargoLock.lockFile = ../chasm-setup/Cargo.lock;
+  cargoLock.lockFile = ../chasm-flash/Cargo.lock;
   nativeBuildInputs = [
     makeWrapper
     pkg-config
@@ -58,7 +59,7 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     ln -s ${chasm-install}/bin/chasm-install $out/bin/
     ln -s ${chasm}/share/chasm/chasm_x64.efi $out/bin/
-    wrapProgram $out/bin/chasm-setup --prefix LD_LIBRARY_PATH : ${
+    wrapProgram $out/bin/chasm-flash --prefix LD_LIBRARY_PATH : ${
       lib.makeLibraryPath [
         libxkbcommon
         vulkan-loader
@@ -69,7 +70,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "Installs and updates Chasm on a PC, in a window";
     license = lib.licenses.gpl3Plus;
-    mainProgram = "chasm-setup";
+    mainProgram = "chasm-flash";
     platforms = [ "x86_64-linux" ];
   };
 }

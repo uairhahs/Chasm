@@ -36,11 +36,11 @@ pub fn restart_elevated(build: Option<&Path>) -> bool {
             .args(["-NoProfile", "-NonInteractive", "-Command"])
             .arg(
                 "$ErrorActionPreference = 'Stop'; Start-Process -Verb RunAs \
-                 -FilePath $env:CHASM_SETUP_EXE -ArgumentList $env:CHASM_SETUP_ARGS",
+                 -FilePath $env:CHASM_FLASH_EXE -ArgumentList $env:CHASM_FLASH_ARGS",
             )
-            .env("CHASM_SETUP_EXE", exe)
+            .env("CHASM_FLASH_EXE", exe)
             .env(
-                "CHASM_SETUP_ARGS",
+                "CHASM_FLASH_ARGS",
                 format!("--elevated{}", build.unwrap_or_default()),
             )
             .creation_flags(0x0800_0000)

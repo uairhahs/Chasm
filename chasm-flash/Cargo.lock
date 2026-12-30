@@ -854,6 +854,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chasm-flash"
+version = "0.3.0"
+dependencies = [
+ "chasm-install",
+ "embed-resource",
+ "gpui",
+ "gpui_platform",
+ "serde_json",
+]
+
+[[package]]
 name = "chasm-install"
 version = "0.3.0"
 dependencies = [
@@ -868,16 +879,6 @@ dependencies = [
  "sha2",
  "windows-sys 0.101.0",
  "x509-cert",
-]
-
-[[package]]
-name = "chasm-setup"
-version = "0.3.0"
-dependencies = [
- "chasm-install",
- "gpui",
- "gpui_platform",
- "serde_json",
 ]
 
 [[package]]

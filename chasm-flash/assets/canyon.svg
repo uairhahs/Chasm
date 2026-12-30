@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" preserveAspectRatio="none">
+<!-- The built-in theme's banner (chasm-core/src/builtin.rs): the same terraces and glow. -->
+<defs><radialGradient id="g" cx="800" cy="1000" r="620" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#A88BFA" stop-opacity=".30"/><stop offset=".55" stop-color="#A88BFA" stop-opacity=".07"/><stop offset="1" stop-color="#A88BFA" stop-opacity="0"/></radialGradient></defs>
+<rect width="1600" height="1000" fill="#151217"/><rect width="1600" height="1000" fill="url(#g)"/>
+<g fill="#1D1923"><path d="M0 120H420V320H0Z M0 336H520V536H0Z M0 552H620V752H0Z M0 768H690V1000H0Z"/><path d="M1600 120H1180V320H1600Z M1600 336H1080V536H1600Z M1600 552H980V752H1600Z M1600 768H910V1000H1600Z"/></g>
+</svg>

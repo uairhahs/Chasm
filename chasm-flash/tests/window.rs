@@ -3,9 +3,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use chasm_flash::helper::Helper;
+use chasm_flash::view::{Flasher, Page, bind_keys};
 use chasm_install::session::{Action, Build, Overview, Reply, Request};
-use chasm_setup::helper::Helper;
-use chasm_setup::view::{Page, Setup, bind_keys};
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
 
 #[derive(Clone, Default)]
@@ -39,9 +39,10 @@ fn open<'a>(
     fake: &Fake,
     build: Option<&str>,
     cx: &'a mut TestAppContext,
-) -> (Entity<Setup>, &'a mut VisualTestContext) {
+) -> (Entity<Flasher>, &'a mut VisualTestContext) {
     let (fake, build) = (fake.clone(), build.map(|b| Build::File(b.into())));
-    let (view, cx) = cx.add_window_view(|window, cx| Setup::new(Box::new(fake), build, window, cx));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| Flasher::new(Box::new(fake), build, window, cx));
     cx.run_until_parked();
     (view, cx)
 }
@@ -63,7 +64,7 @@ fn press(keys: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn page(view: &Entity<Setup>, cx: &mut VisualTestContext) -> Page {
+fn page(view: &Entity<Flasher>, cx: &mut VisualTestContext) -> Page {
     view.read_with(cx, |v, _| v.page.clone())
 }
 
@@ -143,8 +144,8 @@ fn a_refused_password_can_be_tried_again(cx: &mut TestAppContext) {
 fn the_keyboard_is_enough(cx: &mut TestAppContext) {
     cx.update(bind_keys);
     let (view, cx) = open(&Fake::default(), Some("/chasm.efi"), cx);
-    // Past "Choose a file" to Install.
-    press("tab tab enter", cx);
+    // The first tile is Install.
+    press("tab enter", cx);
     assert!(matches!(page(&view, cx), Page::Plan { .. }));
     press("tab enter", cx);
     assert!(matches!(page(&view, cx), Page::Done { .. }));

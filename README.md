@@ -120,7 +120,7 @@ don't report problems with Chasm to them.
 `chasm-core` (`no_std`, all the logic, host-tested, `#![forbid(unsafe_code)]`; its `builtin/`
 folder holds the built-in theme's SVG sources, the PNGs compiled in and `render.sh`), `chasm` (the
 `x86_64-unknown-uefi` program), `chasm-snapshots` (btrfs snapshot boots, [`SNAPSHOTS.md`](SNAPSHOTS.md)),
-`chasm-install` (installs Chasm on a PC's ESP, from Linux or Windows), `chasm-setup` (its window,
+`chasm-install` (installs Chasm on a PC's ESP, from Linux or Windows), `chasm-flash` (its window,
 made with GPUI),
 `bios` (stage 1 for legacy BIOS machines), `payload` (test loaders), `vm` (QEMU + OVMF test
 harness), `nix` (package, NixOS module and tests). Plan, test seams and status: [`PLAN.md`](PLAN.md).
@@ -194,7 +194,7 @@ only the program. With Secure Boot on, it refuses a build that the PC's firmware
 sign the build first. It leaves NixOS to the module below, and doesn't replace a Chasm that `sbctl`
 signs from its own copy.
 
-`chasm-setup` does the same in a window, and shows each step before you agree to it. On Windows it
+`chasm-flash` does the same in a window, and shows each step before you agree to it. On Windows it
 is one portable program: copy it anywhere and start it, and it asks for administrator rights. It
 installs the Chasm built into it, or a `chasm.efi` next to it (your own signed one, for Secure Boot),
 or any you choose:
@@ -202,10 +202,10 @@ or any you choose:
 ```sh
 cargo build --release --target x86_64-unknown-uefi -p chasm
 CHASM_EFI=$PWD/target/x86_64-unknown-uefi/release/chasm.efi \
-  cargo build --release --manifest-path chasm-setup/Cargo.toml
+  cargo build --release --manifest-path chasm-flash/Cargo.toml
 ```
 
-On Linux, `nix build .#chasm-setup` builds it with `chasm-install`, which it starts through `pkexec`.
+On Linux, `nix build .#chasm-flash` builds it with `chasm-install`, which it starts through `pkexec`.
 
 By hand:
 

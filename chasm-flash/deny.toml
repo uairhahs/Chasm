@@ -1,4 +1,4 @@
-# chasm-setup's own list; GPUI needs more licences than Chasm does.
+# chasm-flash's own list; GPUI needs more licences than Chasm does.
 # cargo deny check: known vulnerabilities, licences that don't fit
 # GPL-3.0-or-later, and crates from anywhere but crates.io.
 [graph]

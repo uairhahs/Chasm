@@ -3,6 +3,7 @@
     reason = "Windows has no safe interface to firmware variables"
 )]
 
+use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::Command;
 use std::ptr::{null, null_mut};
@@ -15,7 +16,9 @@ use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
     SE_SYSTEM_ENVIRONMENT_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NO_WINDOW, GetCurrentProcess, OpenProcessToken,
+};
 use windows_sys::Win32::System::WindowsProgramming::{
     GetFirmwareEnvironmentVariableExW, SetFirmwareEnvironmentVariableExW,
 };
@@ -146,6 +149,8 @@ fn powershell(script: &str) -> Result<String> {
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg(format!("$ErrorActionPreference = 'Stop'; {script}"))
+        // Called from a window, it would otherwise open a console of its own.
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| Error(format!("powershell: {e}")))?;
     if !out.status.success() {

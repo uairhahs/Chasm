@@ -13,7 +13,7 @@ usage: chasm-install <command> [options]
   status                 what is installed on this PC
   install <chasm.efi>    install Chasm, or update it to this build
   rollback               put back the build the last update replaced
-  serve                  answer the setup window (session.rs)
+  serve                  answer the Chasm Flash window (session.rs)
   uninstall              remove Chasm (its config and themes stay)
 
   --dry-run              show what would be done, and do nothing

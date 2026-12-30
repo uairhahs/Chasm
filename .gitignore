@@ -14,4 +14,4 @@ result-*
 
 # cargo build output
 /target/
-/chasm-setup/target/
+/chasm-flash/target/
