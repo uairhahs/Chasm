@@ -151,6 +151,25 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: cachix/install-nix-action@v31
+      # GPUI takes most of flash-app's time and seldom changes: keep it, under
+      # its store path, which names everything it is built from.
+      - if: matrix.checks == 'flash-app'
+        id: deps
+        run: echo "path=$(nix eval --raw .#chasm-flash.deps.outPath)" >> "$GITHUB_OUTPUT"
+      - if: matrix.checks == 'flash-app'
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/chasm-flash-deps
+          key: ${{ steps.deps.outputs.path }}
+      - if: matrix.checks == 'flash-app' && steps.cache.outputs.cache-hit == 'true'
+        run: nix copy --no-check-sigs --from "file://$HOME/chasm-flash-deps" "$DEPS"
+        env:
+          DEPS: ${{ steps.deps.outputs.path }}
+      - if: matrix.checks == 'flash-app' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          nix build -L --no-link .#chasm-flash.deps
+          nix copy --to "file://$HOME/chasm-flash-deps?compression=none" .#chasm-flash.deps
       - run: nix build -L --no-link $(printf -- '.#checks.x86_64-linux.%s ' $CHECKS)
         env:
           CHECKS: ${{ matrix.checks }}
