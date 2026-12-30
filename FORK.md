@@ -170,6 +170,7 @@ Made 2026-12-15.
 3. **History: kept.** The default branch keeps upstream's history, so
    `git blame` still reaches RefindPlus for ported behaviour, and the
    `c-chasm-final` tag marks where the C fork ends.
-4. **Publishing: not yet.** No crates.io release and no release binaries
-   until Chasm has a longer record on real hardware. The repository and
-   its Nix flake are the only way to get it for now.
+4. **Publishing: binaries on the Releases page**, built by CI from a
+   version tag, now that there is an installer for them. Until then the
+   repository and its Nix flake were the only way to get Chasm. No
+   crates.io release.

@@ -1,0 +1,14 @@
+Chasm, chasm-install and chasm-flash are under the GNU GPL, version 3 or
+later. They contain the software below, under these licences.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
