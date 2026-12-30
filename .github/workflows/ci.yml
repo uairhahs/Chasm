@@ -39,7 +39,11 @@ jobs:
       - run: cargo build --release -p chasm-install
       - run: cargo clippy --manifest-path chasm-setup/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path chasm-setup/Cargo.toml
+      # One portable program, with this Chasm in it.
+      - run: cargo build --release --target x86_64-unknown-uefi -p chasm
       - run: cargo build --release --manifest-path chasm-setup/Cargo.toml
+        env:
+          CHASM_EFI: ${{ github.workspace }}/target/x86_64-unknown-uefi/release/chasm.efi
 
   setup:
     name: chasm-setup on Linux

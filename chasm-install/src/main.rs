@@ -109,10 +109,7 @@ fn run(args: &Args) -> Result<()> {
         return Err(Error(USAGE.into()));
     };
     if words[0] == "serve" {
-        let session = Variables::open().and_then(|firmware| {
-            let esp = platform::find_esp(args.esp.as_deref())?;
-            Ok(Session::new(esp, firmware, platform::obstacles()))
-        });
+        let session = Session::open(args.esp.as_deref());
         return serve(session, std::io::stdin().lock(), std::io::stdout())
             .map_err(|e| Error(e.to_string()));
     }

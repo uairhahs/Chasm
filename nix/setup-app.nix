@@ -34,6 +34,7 @@ rustPlatform.buildRustPackage {
       ../chasm-install
       ../chasm-setup/Cargo.toml
       ../chasm-setup/Cargo.lock
+      ../chasm-setup/build.rs
       ../chasm-setup/src
     ];
   };

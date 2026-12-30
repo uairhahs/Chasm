@@ -194,11 +194,18 @@ only the program. With Secure Boot on, it refuses a build that the PC's firmware
 sign the build first. It leaves NixOS to the module below, and doesn't replace a Chasm that `sbctl`
 signs from its own copy.
 
-`chasm-setup` does the same in a window, and shows each step before you agree to it. It has to be in
-the same folder as `chasm-install`; a `chasm.efi` there is offered as the build to install. On Linux
-it asks for the administrator's password through `pkexec`, on Windows it starts as administrator.
-Build it with `nix build .#chasm-setup`, or on Windows with
-`cargo build --release --manifest-path chasm-setup/Cargo.toml`.
+`chasm-setup` does the same in a window, and shows each step before you agree to it. On Windows it
+is one portable program: copy it anywhere and start it, and it asks for administrator rights. It
+installs the Chasm built into it, or a `chasm.efi` next to it (your own signed one, for Secure Boot),
+or any you choose:
+
+```sh
+cargo build --release --target x86_64-unknown-uefi -p chasm
+CHASM_EFI=$PWD/target/x86_64-unknown-uefi/release/chasm.efi \
+  cargo build --release --manifest-path chasm-setup/Cargo.toml
+```
+
+On Linux, `nix build .#chasm-setup` builds it with `chasm-install`, which it starts through `pkexec`.
 
 By hand:
 

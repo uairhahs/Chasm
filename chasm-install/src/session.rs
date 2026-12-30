@@ -5,17 +5,25 @@
 //! what is done is what was shown.
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::firmware::Firmware;
-use crate::platform::Obstacle;
+use crate::platform::{self, Obstacle, Variables};
 use crate::{Error, Esp, Plan, Result, apply, install, rollback, status, uninstall};
+
+/// Where the Chasm to install comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Build {
+    File(PathBuf),
+    /// The program itself, from a caller that has one built in.
+    Included(Vec<u8>),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
-    Install { build: PathBuf, first: bool },
+    Install { build: Build, first: bool },
     Rollback,
     Uninstall,
 }
@@ -123,8 +131,11 @@ impl<F: Firmware> Session<F> {
         }
         let plan = match action {
             Action::Install { build, first } => {
-                let bytes = std::fs::read(&build)
-                    .map_err(|e| Error(format!("{}: {e}", build.display())))?;
+                let bytes = match build {
+                    Build::Included(bytes) => bytes,
+                    Build::File(path) => std::fs::read(&path)
+                        .map_err(|e| Error(format!("{}: {e}", path.display())))?,
+                };
                 install(&self.esp, &self.firmware, &bytes, first)?
             }
             Action::Rollback => rollback(&self.esp, &self.firmware)?,
@@ -156,6 +167,18 @@ impl<F: Firmware> Session<F> {
             done.push(step.to_string());
         }
         Ok(Reply::Applied { done, failed: None })
+    }
+}
+
+impl Session<Variables> {
+    /// A session on this PC.
+    ///
+    /// # Errors
+    /// If this program lacks the rights, or the machine can't be read.
+    pub fn open(esp: Option<&Path>) -> Result<Self> {
+        let firmware = Variables::open()?;
+        let esp = platform::find_esp(esp)?;
+        Ok(Self::new(esp, firmware, platform::obstacles()))
     }
 }
 

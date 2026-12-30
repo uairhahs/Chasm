@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use chasm_core::bootnext::{LoadOption, encode_order, parse_order};
 use chasm_install::firmware::{Firmware, GLOBAL};
 use chasm_install::platform::Obstacle;
-use chasm_install::session::{Action, Reply, Request, Session, serve};
+use chasm_install::session::{Action, Build, Reply, Request, Session, serve};
 use chasm_install::{
     Error, Esp, LOADER, Partition, Plan, Result, Step, apply, install, rollback, status, uninstall,
 };
@@ -278,7 +278,7 @@ fn session(name: &str, obstacles: Vec<Obstacle>) -> (Pc, Session<Fake>, PathBuf)
 
 fn install_request(build: PathBuf) -> Request {
     Request::Plan(Action::Install {
-        build,
+        build: Build::File(build),
         first: false,
     })
 }
@@ -322,6 +322,23 @@ fn a_session_minds_what_stands_in_the_way() {
         encrypted.answer(apply(true)),
         Reply::Applied { failed: None, .. }
     ));
+}
+
+#[test]
+fn a_build_can_come_with_the_request() {
+    let (pc, mut session, _) = session("included", Vec::new());
+    let request = Request::Plan(Action::Install {
+        build: Build::Included(build("0.4.0")),
+        first: false,
+    });
+    assert!(matches!(session.answer(request), Reply::Planned { .. }));
+    session.answer(Request::Apply {
+        recovery_key_ready: false,
+    });
+    assert_eq!(
+        std::fs::read(pc.file("chasm_x64.efi")).unwrap(),
+        build("0.4.0")
+    );
 }
 
 #[test]

@@ -1,10 +1,9 @@
 //! Seam: the window, clicked in GPUI's test platform, with a helper that
 //! answers from memory.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use chasm_install::session::{Action, Overview, Reply, Request};
+use chasm_install::session::{Action, Build, Overview, Reply, Request};
 use chasm_setup::helper::Helper;
 use chasm_setup::view::{Page, Setup, bind_keys};
 use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
@@ -41,7 +40,7 @@ fn open<'a>(
     build: Option<&str>,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Setup>, &'a mut VisualTestContext) {
-    let (fake, build) = (fake.clone(), build.map(PathBuf::from));
+    let (fake, build) = (fake.clone(), build.map(|b| Build::File(b.into())));
     let (view, cx) = cx.add_window_view(|window, cx| Setup::new(Box::new(fake), build, window, cx));
     cx.run_until_parked();
     (view, cx)
@@ -77,7 +76,7 @@ fn installing_shows_the_plan_before_anything_is_done(cx: &mut TestAppContext) {
     click("install", cx);
     assert!(matches!(page(&view, cx), Page::Plan { .. }));
     let plan = Request::Plan(Action::Install {
-        build: "/chasm.efi".into(),
+        build: Build::File("/chasm.efi".into()),
         first: false,
     });
     assert_eq!(*fake.asked.lock().unwrap(), [Request::Status, plan]);

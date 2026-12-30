@@ -1,9 +1,8 @@
 //! The window: this PC, then the plan, then what was done.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chasm_install::session::{Action, Overview, Reply, Request};
+use chasm_install::session::{Action, Build, Overview, Reply, Request};
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyBinding, PathPromptOptions, Role,
     SharedString, Toggled, Window, actions, div, prelude::*, px, rgb,
@@ -50,7 +49,7 @@ pub enum Page {
 
 pub struct Setup {
     helper: Arc<Mutex<Box<dyn Helper>>>,
-    pub build: Option<PathBuf>,
+    pub build: Option<Build>,
     pub overview: Overview,
     pub page: Page,
     pub recovery_key_ready: bool,
@@ -60,7 +59,7 @@ pub struct Setup {
 impl Setup {
     pub fn new(
         helper: Box<dyn Helper>,
-        build: Option<PathBuf>,
+        build: Option<Build>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -172,7 +171,7 @@ impl Setup {
             let result = chosen.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Ok(Some(paths))) => this.build = paths.into_iter().next(),
+                    Ok(Ok(Some(paths))) => this.build = paths.into_iter().next().map(Build::File),
                     Ok(Err(e)) => this.page = Page::Failed(format!("choosing a file: {e}")),
                     // Cancelled.
                     _ => {}
@@ -207,10 +206,14 @@ impl Setup {
         if let Some(why) = &o.managed {
             return page.child(notice(why.clone(), WARNING));
         }
-        let build = self
-            .build
-            .as_ref()
-            .map_or_else(|| "No build chosen".to_owned(), |b| b.display().to_string());
+        let build = match &self.build {
+            Some(Build::File(path)) => path.display().to_string(),
+            Some(Build::Included(bytes)) => format!(
+                "Chasm {}, included in this program",
+                chasm_install::version(bytes).unwrap_or_default()
+            ),
+            None => "No build chosen".to_owned(),
+        };
         let install = if o.installed.is_some() {
             "Update"
         } else {
