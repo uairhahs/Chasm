@@ -4,8 +4,8 @@
 1 ICON "chasm.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,3,0,0
-PRODUCTVERSION 0,3,0,0
+FILEVERSION 0,3,1,0
+PRODUCTVERSION 0,3,1,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -14,9 +14,9 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "Chasm Flash"
-      VALUE "FileVersion", "0.3.0"
+      VALUE "FileVersion", "0.3.1"
       VALUE "ProductName", "Chasm"
-      VALUE "ProductVersion", "0.3.0"
+      VALUE "ProductVersion", "0.3.1"
       VALUE "LegalCopyright", "GPL-3.0-or-later"
       VALUE "OriginalFilename", "chasm-flash.exe"
     END

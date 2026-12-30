@@ -1,6 +1,6 @@
 [package]
 name = "chasm-flash"
-version = "0.3.0"
+version = "0.3.1"
 description = "A window for chasm-install: installs and updates Chasm on Linux and Windows."
 edition = "2024"
 license = "GPL-3.0-or-later"
