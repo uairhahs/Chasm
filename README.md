@@ -120,7 +120,8 @@ don't report problems with Chasm to them.
 `chasm-core` (`no_std`, all the logic, host-tested, `#![forbid(unsafe_code)]`; its `builtin/`
 folder holds the built-in theme's SVG sources, the PNGs compiled in and `render.sh`), `chasm` (the
 `x86_64-unknown-uefi` program), `chasm-snapshots` (btrfs snapshot boots, [`SNAPSHOTS.md`](SNAPSHOTS.md)),
-`chasm-install` (installs Chasm on a PC's ESP, from Linux or Windows),
+`chasm-install` (installs Chasm on a PC's ESP, from Linux or Windows), `chasm-setup` (its window,
+made with GPUI),
 `bios` (stage 1 for legacy BIOS machines), `payload` (test loaders), `vm` (QEMU + OVMF test
 harness), `nix` (package, NixOS module and tests). Plan, test seams and status: [`PLAN.md`](PLAN.md).
 
@@ -192,6 +193,12 @@ A first install puts Chasm first in the boot order and keeps every other entry; 
 only the program. With Secure Boot on, it refuses a build that the PC's firmware wouldn't start, so
 sign the build first. It leaves NixOS to the module below, and doesn't replace a Chasm that `sbctl`
 signs from its own copy.
+
+`chasm-setup` does the same in a window, and shows each step before you agree to it. It has to be in
+the same folder as `chasm-install`; a `chasm.efi` there is offered as the build to install. On Linux
+it asks for the administrator's password through `pkexec`, on Windows it starts as administrator.
+Build it with `nix build .#chasm-setup`, or on Windows with
+`cargo build --release --manifest-path chasm-setup/Cargo.toml`.
 
 By hand:
 

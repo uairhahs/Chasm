@@ -1,0 +1,28 @@
+[package]
+name = "chasm-setup"
+version = "0.3.0"
+description = "A window for chasm-install: installs and updates Chasm on Linux and Windows."
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/uairhahs/chasm"
+publish = false
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[dependencies]
+chasm-install = { path = "../chasm-install" }
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+serde_json = "1"
+
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+
+[profile.release]
+strip = true

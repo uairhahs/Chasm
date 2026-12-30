@@ -11,7 +11,8 @@ members = [
   "vm/fast-watchdog",
 ]
 # chasm and payload only build for x86_64-unknown-uefi; the vm tests build them.
-exclude = ["fuzz"]
+# chasm-setup has its own Cargo.lock, so that building Chasm doesn't fetch GPUI.
+exclude = ["fuzz", "chasm-setup"]
 default-members = ["chasm-core", "chasm-snapshots", "chasm-install", "vm"]
 
 [workspace.package]

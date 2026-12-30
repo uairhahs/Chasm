@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use chasm_core::bootnext::{LoadOption, encode_order, parse_order};
 use chasm_install::firmware::{Firmware, GLOBAL};
+use chasm_install::platform::Obstacle;
+use chasm_install::session::{Action, Reply, Request, Session, serve};
 use chasm_install::{
     Error, Esp, LOADER, Partition, Plan, Result, Step, apply, install, rollback, status, uninstall,
 };
@@ -264,4 +266,77 @@ fn an_entry_number_the_order_still_names_is_not_reused() {
         .unwrap();
     pc.install(&build("0.3.0"));
     assert_eq!(pc.firmware.order(), [2, 0, 1]);
+}
+
+fn session(name: &str, obstacles: Vec<Obstacle>) -> (Pc, Session<Fake>, PathBuf) {
+    let pc = Pc::new(name);
+    let build_file = pc.esp.root.join("new.efi");
+    std::fs::write(&build_file, build("0.3.0")).unwrap();
+    let session = Session::new(pc.esp.clone(), Fake::with_windows(), obstacles);
+    (pc, session, build_file)
+}
+
+fn install_request(build: PathBuf) -> Request {
+    Request::Plan(Action::Install {
+        build,
+        first: false,
+    })
+}
+
+#[test]
+fn a_session_does_what_it_planned_once() {
+    let (pc, mut session, file) = session("session", Vec::new());
+    let Reply::Planned { steps, .. } = session.answer(install_request(file.clone())) else {
+        panic!("no plan");
+    };
+    // Swapping the file after the plan was shown changes nothing.
+    std::fs::write(&file, build("6.6.6")).unwrap();
+    let apply = Request::Apply {
+        recovery_key_ready: false,
+    };
+    let applied = Reply::Applied {
+        done: steps,
+        failed: None,
+    };
+    assert_eq!(session.answer(apply.clone()), applied);
+    assert_eq!(
+        std::fs::read(pc.file("chasm_x64.efi")).unwrap(),
+        build("0.3.0")
+    );
+    assert!(matches!(session.answer(apply), Reply::Failed(_)));
+}
+
+#[test]
+fn a_session_minds_what_stands_in_the_way() {
+    let (_pc, mut managed, file) = session("managed", vec![Obstacle::Managed("NixOS".into())]);
+    assert_eq!(
+        managed.answer(install_request(file)),
+        Reply::Failed("NixOS".into())
+    );
+
+    let (_pc, mut encrypted, file) = session("encrypted", vec![Obstacle::Encryption("key".into())]);
+    encrypted.answer(install_request(file));
+    let apply = |recovery_key_ready| Request::Apply { recovery_key_ready };
+    assert_eq!(encrypted.answer(apply(false)), Reply::Failed("key".into()));
+    assert!(matches!(
+        encrypted.answer(apply(true)),
+        Reply::Applied { failed: None, .. }
+    ));
+}
+
+#[test]
+fn serve_answers_every_line() {
+    let (_pc, session, _) = session("serve", Vec::new());
+    let input = format!(
+        "{}\nnonsense\n",
+        serde_json::to_string(&Request::Status).unwrap()
+    );
+    let mut output = Vec::new();
+    serve(Ok(session), input.as_bytes(), &mut output).unwrap();
+    let replies: Vec<Reply> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(matches!(replies[..], [Reply::Status(_), Reply::Failed(_)]));
 }

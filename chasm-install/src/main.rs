@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use chasm_install::platform::{self, Obstacle, Variables};
+use chasm_install::session::{Session, serve};
 use chasm_install::{Error, Esp, Plan, Result, apply, install, rollback, status, uninstall};
 
 const USAGE: &str = "\
@@ -12,6 +13,7 @@ usage: chasm-install <command> [options]
   status                 what is installed on this PC
   install <chasm.efi>    install Chasm, or update it to this build
   rollback               put back the build the last update replaced
+  serve                  answer the setup window (session.rs)
   uninstall              remove Chasm (its config and themes stay)
 
   --dry-run              show what would be done, and do nothing
@@ -103,9 +105,17 @@ fn carry_out(esp: &Esp, firmware: &mut Variables, plan: &Plan, dry_run: bool) ->
 
 fn run(args: &Args) -> Result<()> {
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
-    let (["status" | "rollback" | "uninstall"] | ["install", _]) = words[..] else {
+    let (["status" | "rollback" | "uninstall" | "serve"] | ["install", _]) = words[..] else {
         return Err(Error(USAGE.into()));
     };
+    if words[0] == "serve" {
+        let session = Variables::open().and_then(|firmware| {
+            let esp = platform::find_esp(args.esp.as_deref())?;
+            Ok(Session::new(esp, firmware, platform::obstacles()))
+        });
+        return serve(session, std::io::stdin().lock(), std::io::stdout())
+            .map_err(|e| Error(e.to_string()));
+    }
     let mut firmware = Variables::open()?;
     let esp = platform::find_esp(args.esp.as_deref())?;
     if words[0] == "status" {

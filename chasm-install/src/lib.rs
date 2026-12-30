@@ -8,6 +8,7 @@
 
 pub mod firmware;
 pub mod platform;
+pub mod session;
 pub mod trust;
 
 use std::fmt;

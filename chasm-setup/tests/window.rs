@@ -1,0 +1,152 @@
+//! Seam: the window, clicked in GPUI's test platform, with a helper that
+//! answers from memory.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use chasm_install::session::{Action, Overview, Reply, Request};
+use chasm_setup::helper::Helper;
+use chasm_setup::view::{Page, Setup, bind_keys};
+use gpui::{Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext};
+
+#[derive(Clone, Default)]
+struct Fake {
+    overview: Overview,
+    asked: Arc<Mutex<Vec<Request>>>,
+    broken: bool,
+}
+
+impl Helper for Fake {
+    fn ask(&mut self, request: &Request) -> Reply {
+        self.asked.lock().unwrap().push(request.clone());
+        if self.broken {
+            return Reply::Failed("no rights".into());
+        }
+        match request {
+            Request::Status => Reply::Status(self.overview.clone()),
+            Request::Plan(_) => Reply::Planned {
+                steps: vec!["write Chasm".into()],
+                notes: Vec::new(),
+            },
+            Request::Apply { .. } => Reply::Applied {
+                done: vec!["write Chasm".into()],
+                failed: None,
+            },
+        }
+    }
+}
+
+fn open<'a>(
+    fake: &Fake,
+    build: Option<&str>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Setup>, &'a mut VisualTestContext) {
+    let (fake, build) = (fake.clone(), build.map(PathBuf::from));
+    let (view, cx) = cx.add_window_view(|window, cx| Setup::new(Box::new(fake), build, window, cx));
+    cx.run_until_parked();
+    (view, cx)
+}
+
+fn click(name: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(name).expect(name).center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// Press and release each of `keys`; GPUI clicks when Enter is released.
+fn press(keys: &'static str, cx: &mut VisualTestContext) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+    }
+    cx.run_until_parked();
+}
+
+fn page(view: &Entity<Setup>, cx: &mut VisualTestContext) -> Page {
+    view.read_with(cx, |v, _| v.page.clone())
+}
+
+#[gpui::test]
+fn installing_shows_the_plan_before_anything_is_done(cx: &mut TestAppContext) {
+    let fake = Fake::default();
+    let (view, cx) = open(&fake, Some("/chasm.efi"), cx);
+    assert_eq!(page(&view, cx), Page::Overview);
+    assert!(cx.debug_bounds("uninstall").is_none());
+    click("install", cx);
+    assert!(matches!(page(&view, cx), Page::Plan { .. }));
+    let plan = Request::Plan(Action::Install {
+        build: "/chasm.efi".into(),
+        first: false,
+    });
+    assert_eq!(*fake.asked.lock().unwrap(), [Request::Status, plan]);
+    click("apply", cx);
+    assert!(matches!(page(&view, cx), Page::Done { failed: None, .. }));
+    click("back", cx);
+    assert_eq!(page(&view, cx), Page::Overview);
+}
+
+#[gpui::test]
+fn an_encrypted_drive_needs_the_recovery_key_first(cx: &mut TestAppContext) {
+    let fake = Fake {
+        overview: Overview {
+            installed: Some("0.3.0".into()),
+            encryption: Some("BitLocker is on".into()),
+            ..Overview::default()
+        },
+        ..Fake::default()
+    };
+    let (view, cx) = open(&fake, None, cx);
+    assert!(cx.debug_bounds("install").is_none(), "no build is chosen");
+    click("uninstall", cx);
+    assert!(cx.debug_bounds("apply").is_none());
+    click("key-ready", cx);
+    click("apply", cx);
+    assert!(matches!(page(&view, cx), Page::Done { .. }));
+    assert_eq!(
+        fake.asked.lock().unwrap().last(),
+        Some(&Request::Apply {
+            recovery_key_ready: true
+        })
+    );
+}
+
+#[gpui::test]
+fn a_managed_pc_offers_no_changes(cx: &mut TestAppContext) {
+    let fake = Fake {
+        overview: Overview {
+            installed: Some("0.3.0".into()),
+            managed: Some("this is NixOS".into()),
+            ..Overview::default()
+        },
+        ..Fake::default()
+    };
+    let (_, cx) = open(&fake, Some("/chasm.efi"), cx);
+    for name in ["install", "uninstall", "rollback"] {
+        assert!(cx.debug_bounds(name).is_none(), "{name}");
+    }
+}
+
+#[gpui::test]
+fn a_refused_password_can_be_tried_again(cx: &mut TestAppContext) {
+    let fake = Fake {
+        broken: true,
+        ..Fake::default()
+    };
+    let (view, cx) = open(&fake, None, cx);
+    assert_eq!(page(&view, cx), Page::Failed("no rights".into()));
+    click("back", cx);
+    assert_eq!(fake.asked.lock().unwrap().len(), 2);
+}
+
+#[gpui::test]
+fn the_keyboard_is_enough(cx: &mut TestAppContext) {
+    cx.update(bind_keys);
+    let (view, cx) = open(&Fake::default(), Some("/chasm.efi"), cx);
+    // Past "Choose a file" to Install.
+    press("tab tab enter", cx);
+    assert!(matches!(page(&view, cx), Page::Plan { .. }));
+    press("tab enter", cx);
+    assert!(matches!(page(&view, cx), Page::Done { .. }));
+}
